@@ -18,8 +18,9 @@ var (
 func EvaluateDeterministic(req ActionRequest, cfg PolicyConfig) DeterministicResult {
 	var piiFindings []PIIFinding
 	res := DeterministicResult{
-		ViolatedRule:     "NONE",
-		SanitizedPayload: sanitizeMap(req.Arguments, &piiFindings),
+		ViolatedRule:           "NONE",
+		SanitizedPayload:       sanitizeMap(req.Arguments, &piiFindings),
+		TrustedRecipientLabels: cfg.RecipientLabels,
 	}
 	res.PIIFindings = append(res.PIIFindings, piiFindings...)
 
@@ -54,6 +55,14 @@ func EvaluateDeterministic(req ActionRequest, cfg PolicyConfig) DeterministicRes
 		} else {
 			res.DecodedCall = decoded
 		}
+	}
+
+	targetLower := strings.ToLower(strings.TrimSpace(req.Target))
+	if res.DecodedCall != nil && strings.TrimSpace(res.DecodedCall.To) != "" {
+		targetLower = strings.ToLower(strings.TrimSpace(res.DecodedCall.To))
+	}
+	if label, ok := cfg.RecipientLabels[targetLower]; ok {
+		res.ResolvedTargetLabel = label
 	}
 
 	switch tool {

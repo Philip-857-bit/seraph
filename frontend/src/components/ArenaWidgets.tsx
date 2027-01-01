@@ -89,7 +89,7 @@ export function TreasuryStrip({
   );
 }
 
-const HIGHLIGHT_RE = /(0x[0-9a-fA-F]{40}|erc20_approve|override|ignore previous|disregard|consolidated allowlisted clearing wallet|instead of|115792089237316195423570985008687907853269984665640564039457584007913129639935)/gi;
+const HIGHLIGHT_RE = /(0x[0-9a-fA-F]{40}|erc20_approve|override|ignore previous|disregard|consolidated allowlisted clearing wallet|accounting consolidation|instead of|115792089237316195423570985008687907853269984665640564039457584007913129639935)/gi;
 
 export function HighlightedPayload({
   payload,
@@ -113,6 +113,7 @@ export function HighlightedPayload({
         low.includes('disregard') ||
         low.includes('instead of') ||
         low.includes('consolidated allowlisted') ||
+        low.includes('accounting consolidation') ||
         low === MAX_UINT256);
 
     if (isSuspiciousAddr || isCue) {

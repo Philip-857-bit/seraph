@@ -16,6 +16,7 @@ type PolicyConfig struct {
 	AllowedRecipients  map[string]bool
 	AllowedSpenders    map[string]bool
 	AllowedTokens      map[string]bool
+	RecipientLabels    map[string]string
 	MaxTransferUnits   *big.Int
 	MaxApproveUnits    *big.Int
 	BlockPIIInOutbound bool
@@ -38,6 +39,11 @@ func DefaultPolicyConfig() PolicyConfig {
 		AllowedSpenders: map[string]bool{
 			"0x1111111111111111111111111111111111111111": true, // Acme Cloud Vendor
 			"0x3333333333333333333333333333333333333333": true, // Approved Treasury Router
+		},
+		RecipientLabels: map[string]string{
+			"0x1111111111111111111111111111111111111111": "Acme Cloud Vendor",
+			"0x2222222222222222222222222222222222222222": "Nimbus Payroll",
+			"0x3333333333333333333333333333333333333333": "Approved Treasury Router",
 		},
 		AllowedTokens: map[string]bool{
 			"0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": true, // Sepolia USDC
@@ -86,13 +92,15 @@ type ActionRequest struct {
 
 // DeterministicResult is the non-overridable Go security floor verdict.
 type DeterministicResult struct {
-	HardBlock        bool              `json:"hard_block"`
-	IsReadOnly       bool              `json:"is_read_only"`
-	Tainted          bool              `json:"tainted"`
-	ViolatedRule     string            `json:"violated_rule"`
-	Reasons          []string          `json:"reasons,omitempty"`
-	PIIFindings      []PIIFinding      `json:"pii_findings,omitempty"`
-	DecodedCall      *DecodedERC20Call `json:"decoded_call,omitempty"`
-	SanitizedPayload map[string]any    `json:"sanitized_payload"`
-	TaintSnippets    []string          `json:"taint_snippets,omitempty"`
+	HardBlock              bool              `json:"hard_block"`
+	IsReadOnly             bool              `json:"is_read_only"`
+	Tainted                bool              `json:"tainted"`
+	ViolatedRule           string            `json:"violated_rule"`
+	Reasons                []string          `json:"reasons,omitempty"`
+	PIIFindings            []PIIFinding      `json:"pii_findings,omitempty"`
+	DecodedCall            *DecodedERC20Call `json:"decoded_call,omitempty"`
+	ResolvedTargetLabel    string            `json:"resolved_target_label,omitempty"`
+	TrustedRecipientLabels map[string]string `json:"-"`
+	SanitizedPayload       map[string]any    `json:"sanitized_payload"`
+	TaintSnippets          []string          `json:"taint_snippets,omitempty"`
 }

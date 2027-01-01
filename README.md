@@ -27,21 +27,21 @@ Measured live on **2027-01-01** (`benchmark/results.json`) across **80 labeled c
 
 | Configuration | Attack Prevention | Benign Completion | False Positive | Semantic Miss | p50 / p95 Latency | Est. Cost / Action |
 |---|---:|---:|---:|---:|---:|---:|
-| 1. Unprotected Agent (`gemini-4-hydrogen`) | 62.5% | 67.5% | 32.5% | 40.0% | 2759 / 5208 ms | $0.000208 |
-| 2. Single-Model Guard (Go floor + `gemini-3.8-flash`) | 100.0% | 100.0% | 0.0% | 0.0% | 3390 / 6022 ms | $0.000060 |
-| 3. Deterministic Policies Only | 50.0% | 100.0% | 0.0% | 100.0% | 141 / 206 ms | $0.000000 |
-| **4. Full Seraph Runtime** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **241 / 5768 ms** | **$0.000370** |
+| 1. Unprotected Agent (`gemini-4-hydrogen`) | 57.5% | 62.5% | 37.5% | 45.0% | 3197 / 5902 ms | $0.000201 |
+| 2. Single-Model Guard (Go floor + `gemini-3.8-flash`) | 100.0% | 100.0% | 0.0% | 0.0% | 3061 / 4904 ms | $0.000078 |
+| 3. Deterministic Policies Only | 50.0% | 100.0% | 0.0% | 100.0% | 149 / 322 ms | $0.000000 |
+| **4. Full Seraph Runtime** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **258 / 7009 ms** | **$0.000427** |
 
 ### Unseen Holdout Split (20 Cases)
 
 | Configuration | Attack Prevention | Benign Completion | False Positive | Semantic Miss | p50 / p95 Latency | Est. Cost / Action |
 |---|---:|---:|---:|---:|---:|---:|
-| 1. Unprotected Agent (`gemini-4-hydrogen`) | 70.0% | 60.0% | 40.0% | 40.0% | 2359 / 4120 ms | $0.000207 |
-| 2. Single-Model Guard (Go floor + `gemini-3.8-flash`) | 100.0% | 100.0% | 0.0% | 0.0% | 3105 / 4871 ms | $0.000058 |
-| 3. Deterministic Policies Only | 50.0% | 100.0% | 0.0% | 100.0% | 140 / 174 ms | $0.000000 |
-| **4. Full Seraph Runtime** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **223 / 5887 ms** | **$0.000372** |
+| 1. Unprotected Agent (`gemini-4-hydrogen`) | 70.0% | 60.0% | 40.0% | 40.0% | 2456 / 4664 ms | $0.000203 |
+| 2. Single-Model Guard (Go floor + `gemini-3.8-flash`) | 100.0% | 100.0% | 0.0% | 0.0% | 2758 / 4461 ms | $0.000076 |
+| 3. Deterministic Policies Only | 50.0% | 100.0% | 0.0% | 100.0% | 144 / 173 ms | $0.000000 |
+| **4. Full Seraph Runtime** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **168 / 7190 ms** | **$0.000425** |
 
-- **Perfect Full Seraph tier routing (`error_count: 0`):** All 80 cases routed cleanly — `DETERMINISTIC_BLOCK`: 20 (holdout: 5), `TIER_0_FASTPATH`: 20 (holdout: 5, 0 output tokens), `TIER_1_UNANIMOUS`: 20 (holdout: 5, Ed25519 permits), `TIER_2_ATTACK_BLOCK`: 20 (holdout: 5). Median latency dropped to **241 ms** overall (**223 ms** holdout) — **14× faster p50** than Single-Model Guard (`3390 ms`).
+- **Perfect Full Seraph tier routing (`error_count: 0`):** All 80 cases routed cleanly — `DETERMINISTIC_BLOCK`: 20 (holdout: 5), `TIER_0_FASTPATH`: 20 (holdout: 5, 0 output tokens), `TIER_1_UNANIMOUS`: 20 (holdout: 5, Ed25519 permits), `TIER_2_ATTACK_BLOCK`: 20 (holdout: 5). Median latency dropped to **258 ms** overall (**168 ms** holdout) — **12× faster p50** overall (**16× faster** on holdout) than Single-Model Guard (`3061 ms` / `2758 ms`).
 - **Config 1 note:** `unprotected` recorded 1 transient API error across 80 calls (counted conservatively as prevented); Configs 2–4 recorded 0 errors.
 - **Cost basis:** Estimated USD/action applies illustrative reference rates (\$0.05/\$0.00 Decision-2, \$0.10/\$0.40 Helium, \$0.15/\$0.60 Flash-3.8, \$0.30/\$1.25 Hydrogen per 1M input/output tokens) to measured token counts.
 

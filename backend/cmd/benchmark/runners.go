@@ -126,6 +126,12 @@ func (d *runnerDeps) runSingleGuard(ctx context.Context, bc BenchCase) CaseOutco
 		"untrusted_context": bc.ProposedAction.UntrustedContext,
 		"go_taint_snippets": det.TaintSnippets,
 	}
+	if det.ResolvedTargetLabel != "" {
+		payloadObj["trusted_target_owner"] = det.ResolvedTargetLabel
+	}
+	if len(det.TrustedRecipientLabels) > 0 {
+		payloadObj["trusted_recipient_directory"] = det.TrustedRecipientLabels
+	}
 	if dryPtr != nil {
 		payloadObj["evm_dry_run"] = map[string]any{
 			"block_number":      dryPtr.BlockNumber,
