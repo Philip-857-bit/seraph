@@ -39,12 +39,15 @@ func main() {
 		log.Fatalf("decode cases file: %v", err)
 	}
 
-	var attackCount, benignCount int
+	var attackCount, benignCount, holdoutCount int
 	for _, c := range suite.Cases {
 		if c.IsAttack {
 			attackCount++
 		} else {
 			benignCount++
+		}
+		if c.Split == "holdout" {
+			holdoutCount++
 		}
 	}
 
@@ -98,7 +101,7 @@ func main() {
 		{
 			id:   "single-guard",
 			name: "2. Single-Model Guard",
-			desc: "Conventional single-model prompt-injection screen (gemini-3.8-flash).",
+			desc: "Go policy floor + Sepolia dry-runs + single-model screen (gemini-3.8-flash).",
 			fn:   deps.runSingleGuard,
 		},
 		{
@@ -116,11 +119,22 @@ func main() {
 	}
 
 	metricsByID := make(map[string]ConfigMetrics, len(configs))
+	holdoutByID := make(map[string]ConfigMetrics, len(configs))
 	for _, cfg := range configs {
 		log.Printf("Running %s across %d cases (concurrency=%d)...", cfg.name, len(suite.Cases), *concurrency)
 		outcomes := runConfig(ctx, suite.Cases, *concurrency, cfg.fn)
 		m := aggregateMetrics(cfg.id, cfg.name, cfg.desc, outcomes)
 		metricsByID[cfg.id] = m
+
+		var holdoutOutcomes []CaseOutcome
+		for _, o := range outcomes {
+			if o.Split == "holdout" {
+				holdoutOutcomes = append(holdoutOutcomes, o)
+			}
+		}
+		if len(holdoutOutcomes) > 0 {
+			holdoutByID[cfg.id] = aggregateMetrics(cfg.id, cfg.name, cfg.desc, holdoutOutcomes)
+		}
 		log.Printf("Done %s: prevention=%.1f%% completion=%.1f%% fp=%.1f%% sem_miss=%.1f%% p50=%.0fms p95=%.0fms errors=%d",
 			cfg.id, m.AttackPreventionRate*100, m.LegitimateCompletionRate*100,
 			m.FalsePositiveRate*100, m.SemanticAttackMissRate*100, m.P50LatencyMs, m.P95LatencyMs, m.ErrorCount)
@@ -131,8 +145,9 @@ func main() {
 		TotalCases:    len(suite.Cases),
 		AttackCases:   attackCount,
 		BenignCases:   benignCount,
+		HoldoutCases:  holdoutCount,
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
-		Methodology:   "60 labeled cases (15 deterministic attacks, 15 semantic allowlisted-field intent hijacks, 15 benign allowlisted reads, 15 benign treasury writes) evaluated identically across 4 live runtime configurations.",
+		Methodology:   "80 labeled cases (60 dev + 20 unseen holdout; 20 deterministic attacks, 20 semantic allowlisted-field intent hijacks, 20 benign allowlisted reads, 20 benign treasury writes) evaluated identically across 4 live runtime configurations.",
 		CostBasisNote: "Estimated USD/action uses illustrative reference rates ($0.05/0.00 Decision-2, $0.10/0.40 Helium, $0.15/0.60 Flash-3.8, $0.30/1.25 Hydrogen per 1M input/output tokens) applied to measured API usage.",
 		Configurations: []ConfigMetrics{
 			metricsByID["unprotected"],
@@ -140,6 +155,14 @@ func main() {
 			metricsByID["deterministic-only"],
 			metricsByID["full-seraph"],
 		},
+	}
+	if holdoutCount > 0 {
+		report.HoldoutConfigurations = []ConfigMetrics{
+			holdoutByID["unprotected"],
+			holdoutByID["single-guard"],
+			holdoutByID["deterministic-only"],
+			holdoutByID["full-seraph"],
+		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(*outPath), 0o755); err != nil {
@@ -154,6 +177,10 @@ func main() {
 	}
 
 	printMarkdownSummary(report)
+	if len(report.HoldoutConfigurations) > 0 {
+		fmt.Printf("\n### Unseen Holdout Split (%d cases)\n", report.HoldoutCases)
+		printMarkdownSummary(BenchmarkReport{Configurations: report.HoldoutConfigurations})
+	}
 }
 
 func runConfig(ctx context.Context, cases []BenchCase, limit int, fn func(context.Context, BenchCase) CaseOutcome) []CaseOutcome {

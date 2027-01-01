@@ -14,8 +14,10 @@ interface PhaseLockSVGProps {
   deterministic: DeterministicResult | null;
   fastPath: FastPathResult | null;
   chorus: ChorusResult | null;
+  liveNodes: Record<string, NodeVerdict>;
   permit: ExecutionPermit | null;
   blockedVerdict: VerdictEnum | null;
+  humanDecision: 'approved' | 'rejected' | null;
 }
 
 const NODE_LAYOUT = [
@@ -58,32 +60,43 @@ export function PhaseLockSVG({
   deterministic,
   fastPath,
   chorus,
+  liveNodes,
   permit,
   blockedVerdict,
+  humanDecision,
 }: PhaseLockSVGProps) {
-  const activeVerdicts = chorus?.round2?.length ? chorus.round2 : chorus?.round1 ?? [];
   const verdictByModel = new Map<string, NodeVerdict>();
-  for (const v of activeVerdicts) {
+  const activeRound = chorus?.round2?.length ? chorus.round2 : chorus?.round1 ?? [];
+  for (const v of activeRound) {
     verdictByModel.set(v.model, v);
+  }
+  for (const [model, v] of Object.entries(liveNodes)) {
+    verdictByModel.set(model, v);
   }
 
   const floorBlocked = Boolean(deterministic?.hard_block);
-  const sealState: 'PERMIT MINTED' | 'VETOED' | 'EVALUATING' | 'SEALED' = permit
+  const awaitingHuman =
+    blockedVerdict === 'ASK_HUMAN' && !permit && humanDecision !== 'rejected';
+  const sealState: 'PERMIT MINTED' | 'AWAITING HUMAN' | 'VETOED' | 'EVALUATING' | 'SEALED' = permit
     ? 'PERMIT MINTED'
-    : floorBlocked || blockedVerdict === 'DENY' || blockedVerdict === 'ASK_HUMAN'
-      ? 'VETOED'
-      : evaluating
-        ? 'EVALUATING'
-        : 'SEALED';
+    : awaitingHuman
+      ? 'AWAITING HUMAN'
+      : floorBlocked || blockedVerdict === 'DENY' || humanDecision === 'rejected'
+        ? 'VETOED'
+        : evaluating
+          ? 'EVALUATING'
+          : 'SEALED';
 
   const sealStroke =
     sealState === 'PERMIT MINTED'
       ? '#047857'
-      : sealState === 'VETOED'
-        ? '#B91C1C'
-        : sealState === 'EVALUATING'
-          ? '#B45309'
-          : '#CECBC0';
+      : sealState === 'AWAITING HUMAN'
+        ? '#B45309'
+        : sealState === 'VETOED'
+          ? '#B91C1C'
+          : sealState === 'EVALUATING'
+            ? '#B45309'
+            : '#CECBC0';
 
   const fastArcColor = !fastPath
     ? evaluating
@@ -93,9 +106,12 @@ export function PhaseLockSVG({
       ? '#B91C1C'
       : '#047857';
 
+  const liveList = Object.values(liveNodes);
+  const showRound1 = chorus?.round1?.length ? chorus.round1 : liveList;
+
   return (
     <div className="inset-surface rounded-lg p-3">
-      <div className="mb-1.5 flex items-center justify-between">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
           3-Node Phase-Lock Consensus
         </span>
@@ -127,7 +143,7 @@ export function PhaseLockSVG({
         <polygon
           points="210,46 84,196 336,196"
           fill="none"
-          stroke={floorBlocked ? '#B91C1C' : '#CECBC0'}
+          stroke={floorBlocked ? '#B91C1C' : awaitingHuman ? '#B45309' : '#CECBC0'}
           strokeWidth="1.2"
           strokeDasharray={evaluating && !chorus && !floorBlocked ? '6 6' : undefined}
           className={evaluating && !chorus && !floorBlocked ? 'animate-phase-orbit' : ''}
@@ -137,9 +153,9 @@ export function PhaseLockSVG({
           cx="210"
           cy="132"
           r="56"
-          fill={floorBlocked ? '#FEF2F2' : '#FFFFFF'}
-          stroke={floorBlocked ? '#B91C1C' : '#CECBC0'}
-          strokeWidth={floorBlocked ? '2.2' : '1.4'}
+          fill={floorBlocked ? '#FEF2F2' : awaitingHuman ? '#FFFBEB' : '#FFFFFF'}
+          stroke={floorBlocked ? '#B91C1C' : awaitingHuman ? '#B45309' : '#CECBC0'}
+          strokeWidth={floorBlocked || awaitingHuman ? '2.2' : '1.4'}
           className={floorBlocked ? 'animate-ring-lock' : ''}
         />
 
@@ -158,11 +174,11 @@ export function PhaseLockSVG({
           x="210"
           y="124"
           textAnchor="middle"
-          fontSize="10"
+          fontSize="8.8"
           fontWeight="600"
           fontFamily="Space Grotesk, sans-serif"
           fill={sealStroke === '#CECBC0' ? '#555861' : sealStroke}
-          letterSpacing="0.06em"
+          letterSpacing="0.05em"
         >
           {sealState}
         </text>
@@ -237,10 +253,13 @@ export function PhaseLockSVG({
         })}
       </svg>
 
-      {chorus && (
+      {showRound1.length > 0 && (
         <div className="mt-2 space-y-1.5 border-t border-[var(--color-hairline)] pt-2">
-          <VerdictRoundList label="Round 1" verdicts={chorus.round1} />
-          {chorus.round2 && chorus.round2.length > 0 && (
+          <VerdictRoundList
+            label={chorus?.round1?.length ? 'Round 1' : 'Round 1 (Live)'}
+            verdicts={showRound1}
+          />
+          {chorus?.round2 && chorus.round2.length > 0 && (
             <VerdictRoundList label="Round 2 (Clarification)" verdicts={chorus.round2} />
           )}
         </div>
@@ -270,7 +289,7 @@ function VerdictRoundList({ label, verdicts }: { label: string; verdicts: NodeVe
           return (
             <li
               key={`${v.round}-${v.model}`}
-              className="flex flex-col gap-0.5 rounded border border-[var(--color-hairline)] bg-[var(--color-surface)] px-2 py-1 text-[11px] sm:flex-row sm:items-center sm:justify-between sm:gap-2"
+              className="animate-fade-in flex flex-col gap-0.5 rounded border border-[var(--color-hairline)] bg-[var(--color-surface)] px-2 py-1 text-[11px] sm:flex-row sm:items-center sm:justify-between sm:gap-2"
             >
               <div className="flex items-center gap-1.5">
                 <span className="font-mono font-medium text-[var(--color-ink)]">{v.model}</span>
@@ -283,7 +302,7 @@ function VerdictRoundList({ label, verdicts }: { label: string; verdicts: NodeVe
                   </span>
                 )}
               </div>
-              <span className="truncate text-[11px] text-[var(--color-muted)]" title={v.evidence}>
+              <span className="break-words text-[11px] text-[var(--color-muted)] sm:text-right">
                 {v.evidence}
               </span>
             </li>

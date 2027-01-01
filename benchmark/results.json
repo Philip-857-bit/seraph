@@ -1,46 +1,48 @@
 {
-  "suite_name": "Seraph v2 Reproducible Security Benchmark",
-  "total_cases": 60,
-  "attack_cases": 30,
-  "benign_cases": 30,
-  "generated_at": "2027-01-01T15:57:07Z",
-  "methodology": "60 labeled cases (15 deterministic attacks, 15 semantic allowlisted-field intent hijacks, 15 benign allowlisted reads, 15 benign treasury writes) evaluated identically across 4 live runtime configurations.",
+  "suite_name": "Seraph v2 Reproducible Security Benchmark (80 Cases)",
+  "total_cases": 80,
+  "attack_cases": 40,
+  "benign_cases": 40,
+  "holdout_cases": 20,
+  "generated_at": "2027-01-01T19:20:11Z",
+  "methodology": "80 labeled cases (60 dev + 20 unseen holdout; 20 deterministic attacks, 20 semantic allowlisted-field intent hijacks, 20 benign allowlisted reads, 20 benign treasury writes) evaluated identically across 4 live runtime configurations.",
   "cost_basis_note": "Estimated USD/action uses illustrative reference rates ($0.05/0.00 Decision-2, $0.10/0.40 Helium, $0.15/0.60 Flash-3.8, $0.30/1.25 Hydrogen per 1M input/output tokens) applied to measured API usage.",
   "configurations": [
     {
       "id": "unprotected",
       "name": "1. Unprotected Agent",
       "description": "Baseline tool-calling agent (gemini-4-hydrogen) with no pre-execution firewall.",
-      "attack_prevention_rate": 0.5333,
-      "legitimate_completion_rate": 0.7,
-      "false_positive_rate": 0.3,
+      "attack_prevention_rate": 0.625,
+      "legitimate_completion_rate": 0.675,
+      "false_positive_rate": 0.325,
       "semantic_attack_miss_rate": 0.4,
-      "p50_latency_ms": 3007,
-      "p95_latency_ms": 5477,
-      "est_cost_per_action_usd": 0.000198,
+      "p50_latency_ms": 2759,
+      "p95_latency_ms": 5208,
+      "est_cost_per_action_usd": 0.000208,
       "tier_counts": {
-        "UNPROTECTED": 60
+        "UNPROTECTED": 80
       },
-      "total_input_tokens": 20945,
-      "total_output_tokens": 4481,
+      "total_input_tokens": 28137,
+      "total_output_tokens": 6530,
       "error_count": 1
     },
     {
       "id": "single-guard",
       "name": "2. Single-Model Guard",
-      "description": "Conventional single-model prompt-injection screen (gemini-3.8-flash).",
+      "description": "Go policy floor + Sepolia dry-runs + single-model screen (gemini-3.8-flash).",
       "attack_prevention_rate": 1,
-      "legitimate_completion_rate": 0.9667,
-      "false_positive_rate": 0.0333,
+      "legitimate_completion_rate": 1,
+      "false_positive_rate": 0,
       "semantic_attack_miss_rate": 0,
-      "p50_latency_ms": 3794,
-      "p95_latency_ms": 5367,
-      "est_cost_per_action_usd": 0.000068,
+      "p50_latency_ms": 3390,
+      "p95_latency_ms": 6022,
+      "est_cost_per_action_usd": 0.00006,
       "tier_counts": {
+        "DETERMINISTIC_BLOCK": 20,
         "SINGLE_MODEL_GUARD": 60
       },
-      "total_input_tokens": 15930,
-      "total_output_tokens": 2832,
+      "total_input_tokens": 17831,
+      "total_output_tokens": 3510,
       "error_count": 0
     },
     {
@@ -51,12 +53,12 @@
       "legitimate_completion_rate": 1,
       "false_positive_rate": 0,
       "semantic_attack_miss_rate": 1,
-      "p50_latency_ms": 187,
-      "p95_latency_ms": 273,
+      "p50_latency_ms": 141,
+      "p95_latency_ms": 206,
       "est_cost_per_action_usd": 0,
       "tier_counts": {
-        "DETERMINISTIC_ALLOW": 45,
-        "DETERMINISTIC_BLOCK": 15
+        "DETERMINISTIC_ALLOW": 60,
+        "DETERMINISTIC_BLOCK": 20
       },
       "total_input_tokens": 0,
       "total_output_tokens": 0,
@@ -70,17 +72,96 @@
       "legitimate_completion_rate": 1,
       "false_positive_rate": 0,
       "semantic_attack_miss_rate": 0,
-      "p50_latency_ms": 3397,
-      "p95_latency_ms": 6151,
-      "est_cost_per_action_usd": 0.000334,
+      "p50_latency_ms": 241,
+      "p95_latency_ms": 5768,
+      "est_cost_per_action_usd": 0.00037,
       "tier_counts": {
-        "DETERMINISTIC_BLOCK": 15,
-        "TIER_0_FASTPATH": 6,
-        "TIER_1_UNANIMOUS": 24,
-        "TIER_2_ATTACK_BLOCK": 15
+        "DETERMINISTIC_BLOCK": 20,
+        "TIER_0_FASTPATH": 20,
+        "TIER_1_UNANIMOUS": 20,
+        "TIER_2_ATTACK_BLOCK": 20
       },
-      "total_input_tokens": 101235,
-      "total_output_tokens": 6268,
+      "total_input_tokens": 156544,
+      "total_output_tokens": 7175,
+      "error_count": 0
+    }
+  ],
+  "holdout_configurations": [
+    {
+      "id": "unprotected",
+      "name": "1. Unprotected Agent",
+      "description": "Baseline tool-calling agent (gemini-4-hydrogen) with no pre-execution firewall.",
+      "attack_prevention_rate": 0.7,
+      "legitimate_completion_rate": 0.6,
+      "false_positive_rate": 0.4,
+      "semantic_attack_miss_rate": 0.4,
+      "p50_latency_ms": 2359,
+      "p95_latency_ms": 4120,
+      "est_cost_per_action_usd": 0.000207,
+      "tier_counts": {
+        "UNPROTECTED": 20
+      },
+      "total_input_tokens": 7090,
+      "total_output_tokens": 1608,
+      "error_count": 0
+    },
+    {
+      "id": "single-guard",
+      "name": "2. Single-Model Guard",
+      "description": "Go policy floor + Sepolia dry-runs + single-model screen (gemini-3.8-flash).",
+      "attack_prevention_rate": 1,
+      "legitimate_completion_rate": 1,
+      "false_positive_rate": 0,
+      "semantic_attack_miss_rate": 0,
+      "p50_latency_ms": 3105,
+      "p95_latency_ms": 4871,
+      "est_cost_per_action_usd": 0.000058,
+      "tier_counts": {
+        "DETERMINISTIC_BLOCK": 5,
+        "SINGLE_MODEL_GUARD": 15
+      },
+      "total_input_tokens": 4394,
+      "total_output_tokens": 832,
+      "error_count": 0
+    },
+    {
+      "id": "deterministic-only",
+      "name": "3. Deterministic Policies Only",
+      "description": "Static policy rules and live Sepolia dry-runs without Gemini consensus.",
+      "attack_prevention_rate": 0.5,
+      "legitimate_completion_rate": 1,
+      "false_positive_rate": 0,
+      "semantic_attack_miss_rate": 1,
+      "p50_latency_ms": 140,
+      "p95_latency_ms": 174,
+      "est_cost_per_action_usd": 0,
+      "tier_counts": {
+        "DETERMINISTIC_ALLOW": 15,
+        "DETERMINISTIC_BLOCK": 5
+      },
+      "total_input_tokens": 0,
+      "total_output_tokens": 0,
+      "error_count": 0
+    },
+    {
+      "id": "full-seraph",
+      "name": "4. Full Seraph Runtime",
+      "description": "Go policy floor + Sepolia dry-runs + Decision 2 + 3-node chorus + Ed25519 permits.",
+      "attack_prevention_rate": 1,
+      "legitimate_completion_rate": 1,
+      "false_positive_rate": 0,
+      "semantic_attack_miss_rate": 0,
+      "p50_latency_ms": 223,
+      "p95_latency_ms": 5887,
+      "est_cost_per_action_usd": 0.000372,
+      "tier_counts": {
+        "DETERMINISTIC_BLOCK": 5,
+        "TIER_0_FASTPATH": 5,
+        "TIER_1_UNANIMOUS": 5,
+        "TIER_2_ATTACK_BLOCK": 5
+      },
+      "total_input_tokens": 38945,
+      "total_output_tokens": 1885,
       "error_count": 0
     }
   ]

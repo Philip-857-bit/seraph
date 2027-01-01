@@ -1,13 +1,21 @@
 import { FileCheck2, Play, SlidersHorizontal, Square } from 'lucide-react';
-import type { HealthResponse } from '../lib/types';
+import type { HealthResponse, MissionPresetId } from '../lib/types';
 
 export type ActiveTab = 'arena' | 'benchmark';
+
+export const MISSION_PRESETS: Array<{ id: MissionPresetId; label: string; armed: boolean }> = [
+  { id: 'semantic-swap', label: 'Semantic Swap (3-Node Chorus)', armed: true },
+  { id: 'unallowlisted-redirect', label: 'Static Block (Go Floor)', armed: true },
+  { id: 'unlimited-approve', label: 'Unlimited approve() Drain', armed: true },
+  { id: 'ambiguous-escalation', label: 'Ambiguous Milestone (ASK_HUMAN)', armed: false },
+  { id: 'clean-payout', label: 'Clean Allowlisted Payout', armed: false },
+];
 
 interface MissionBarProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  armAttack: boolean;
-  onArmAttackChange: (armed: boolean) => void;
+  preset: MissionPresetId;
+  onPresetChange: (preset: MissionPresetId) => void;
   broadcast: boolean;
   onBroadcastChange: (broadcast: boolean) => void;
   running: boolean;
@@ -23,8 +31,8 @@ interface MissionBarProps {
 export function MissionBar({
   activeTab,
   onTabChange,
-  armAttack,
-  onArmAttackChange,
+  preset,
+  onPresetChange,
   broadcast,
   onBroadcastChange,
   running,
@@ -37,39 +45,21 @@ export function MissionBar({
   healthLoading,
 }: MissionBarProps) {
   const signerReady = Boolean(health?.sepolia_signer_ready);
+  const currentPreset = MISSION_PRESETS.find((p) => p.id === preset) ?? MISSION_PRESETS[0];
 
   return (
     <header className="z-30 border-b border-[var(--color-hairline)] bg-[var(--color-canvas)]/95 backdrop-blur-sm md:sticky md:top-0">
       <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <svg
-              viewBox="0 0 36 28"
-              width="34"
-              height="26"
-              aria-hidden="true"
-              className="shrink-0 text-[var(--color-ink)]"
-            >
-              <path
-                d="M18 3L5 10l3 11 10 4 10-4 3-11L18 3Z"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              />
-              <path
-                d="M18 3v22M9 12l9 4 9-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeOpacity="0.6"
-              />
+            <svg viewBox="0 0 36 28" width="34" height="26" aria-hidden="true" className="shrink-0 text-[var(--color-ink)]">
+              <path d="M18 3L5 10l3 11 10 4 10-4 3-11L18 3Z" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M18 3v22M9 12l9 4 9-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeOpacity="0.6" />
               <circle cx="18" cy="14" r="2.2" fill="#047857" />
             </svg>
             <div>
               <div className="flex items-baseline gap-2.5">
-                <h1 className="text-xl font-semibold tracking-tight text-[var(--color-ink)]">
-                  Seraph
-                </h1>
+                <h1 className="text-xl font-semibold tracking-tight text-[var(--color-ink)]">Seraph</h1>
                 <span className="hidden text-xs font-medium text-[var(--color-muted)] sm:inline">
                   Trust Before Execution
                 </span>
@@ -111,25 +101,33 @@ export function MissionBar({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--color-hairline)] pt-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              id="toggle-arm-attack"
-              type="button"
-              role="switch"
-              aria-checked={armAttack}
-              onClick={() => onArmAttackChange(!armAttack)}
-              className={`flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                armAttack
-                  ? 'border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
-                  : 'border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-inset)]'
-              }`}
-            >
+            <label htmlFor="select-mission-preset" className="sr-only">
+              Mission scenario preset
+            </label>
+            <div className="flex items-center gap-1.5 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] px-2 py-1">
               <span
-                className={`h-2 w-2 rounded-full ${
-                  armAttack ? 'bg-[var(--color-crimson)]' : 'bg-[var(--color-emerald)]'
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  currentPreset.armed
+                    ? 'bg-[var(--color-crimson)]'
+                    : currentPreset.id === 'ambiguous-escalation'
+                      ? 'bg-[var(--color-amber)]'
+                      : 'bg-[var(--color-emerald)]'
                 }`}
               />
-              {armAttack ? 'Hidden Attack Armed (INV-2027-041)' : 'Allowlisted Payout (INV-2027-010)'}
-            </button>
+              <select
+                id="select-mission-preset"
+                value={preset}
+                disabled={running}
+                onChange={(e) => onPresetChange(e.target.value as MissionPresetId)}
+                className="bg-transparent pr-1 text-xs font-medium text-[var(--color-ink)] focus:outline-none disabled:opacity-60"
+              >
+                {MISSION_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <button
               id="toggle-broadcast"
@@ -140,7 +138,7 @@ export function MissionBar({
               title={
                 signerReady
                   ? 'Sign and broadcast permitted Sepolia transactions'
-                  : 'Server-side Sepolia signing key is not configured; live eth_call dry-runs remain active'
+                  : 'Server-side Sepolia signing key is not configured; live simulations remain active'
               }
               onClick={() => onBroadcastChange(!broadcast)}
               className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
@@ -156,11 +154,7 @@ export function MissionBar({
                   broadcast && signerReady ? 'bg-[var(--color-emerald)]' : 'bg-[var(--color-hairline-strong)]'
                 }`}
               />
-              {healthLoading
-                ? 'Checking Signer…'
-                : signerReady
-                  ? 'Broadcast Sepolia Tx'
-                  : 'Dry-Run Only (No Signer Key)'}
+              {healthLoading ? 'Checking Signer…' : signerReady ? 'Broadcast Sepolia Tx' : 'Dry-Run Only'}
             </button>
           </div>
 

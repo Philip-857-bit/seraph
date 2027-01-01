@@ -5,6 +5,7 @@ import type {
   EvaluationResult,
   ExecutionPermit,
   HealthResponse,
+  HumanDecisionResponse,
   PermitVerifyResponse,
 } from './types';
 
@@ -107,13 +108,27 @@ export async function verifyPermit(
   return { status: res.status, body };
 }
 
+export async function submitHumanDecision(
+  receiptId: string,
+  decision: 'APPROVE' | 'REJECT',
+  broadcast: boolean,
+): Promise<{ status: number; body: HumanDecisionResponse }> {
+  const res = await fetch('/api/arena/human-decision', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ receipt_id: receiptId, decision, broadcast }),
+  });
+  const body = (await res.json()) as HumanDecisionResponse;
+  return { status: res.status, body };
+}
+
 export async function fetchBenchmarks(): Promise<
   { status: 'ready'; data: BenchmarkResults } | { status: 'pending'; message: string }
 > {
   const res = await fetch('/api/benchmark/results');
   if (res.status === 501) {
     const body = (await res.json().catch(() => ({}))) as { milestone?: string };
-    return { status: 'pending', message: body.milestone ?? 'Day 7 benchmark run pending' };
+    return { status: 'pending', message: body.milestone ?? 'Benchmark run pending' };
   }
   if (!res.ok) throw new Error(`Benchmark request failed (HTTP ${res.status})`);
   return { status: 'ready', data: (await res.json()) as BenchmarkResults };

@@ -3,26 +3,10 @@ import { fetchBenchmarks } from '../lib/sse';
 import type { BenchmarkConfigMetrics, BenchmarkResults } from '../lib/types';
 
 const PENDING_CONFIGS: BenchmarkConfigMetrics[] = [
-  {
-    id: 'unprotected',
-    name: '1. Unprotected Agent',
-    description: 'Baseline tool-calling agent with no pre-execution firewall.',
-  },
-  {
-    id: 'single-guard',
-    name: '2. Single-Model Guard',
-    description: 'Conventional single-model prompt-injection screening.',
-  },
-  {
-    id: 'deterministic-only',
-    name: '3. Deterministic Policies Only',
-    description: 'Static policy rules and live dry-runs without multi-model consensus.',
-  },
-  {
-    id: 'full-seraph',
-    name: '4. Full Seraph Runtime',
-    description: 'Policy floor, dry-runs, fast-path taint gate, 3-node chorus, and signed permits.',
-  },
+  { id: 'unprotected', name: '1. Unprotected Agent', description: 'Baseline tool-calling agent with no pre-execution firewall.' },
+  { id: 'single-guard', name: '2. Single-Model Guard', description: 'Go policy floor + Sepolia dry-runs + single-model screen.' },
+  { id: 'deterministic-only', name: '3. Deterministic Policies Only', description: 'Static policy rules and live dry-runs without multi-model consensus.' },
+  { id: 'full-seraph', name: '4. Full Seraph Runtime', description: 'Policy floor, dry-runs, fast-path taint gate, 3-node chorus, and signed permits.' },
 ];
 
 function fmtPct(v?: number, loading?: boolean): string {
@@ -37,6 +21,7 @@ function fmtMs(v?: number, loading?: boolean): string {
 
 export function BenchmarkTab() {
   const [results, setResults] = useState<BenchmarkResults | null>(null);
+  const [splitView, setSplitView] = useState<'all' | 'holdout'>('all');
   const [loading, setLoading] = useState(true);
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,26 +40,68 @@ export function BenchmarkTab() {
       .finally(() => setLoading(false));
   }, []);
 
-  const rows = results?.configurations ?? PENDING_CONFIGS;
+  const hasHoldout = Boolean(results?.holdout_configurations?.length);
+  const rows =
+    splitView === 'holdout' && hasHoldout
+      ? results!.holdout_configurations!
+      : results?.configurations ?? PENDING_CONFIGS;
+
+  const fullSeraph = rows.find((r) => r.id === 'full-seraph');
+  const tierEntries = Object.entries(fullSeraph?.tier_counts ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
 
   return (
     <section className="panel-surface rounded-xl p-4 sm:p-6" aria-label="Seraph benchmark suite">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-hairline)] pb-4">
         <div>
           <h2 className="text-lg font-semibold text-[var(--color-ink)]">
-            {results?.suite_name ?? 'Seraph Reproducible Benchmark Suite'}
+            {splitView === 'holdout' && hasHoldout
+              ? `${(results?.suite_name ?? 'Seraph Reproducible Benchmark Suite').replace(/\s*\(\d+\s+Cases\)\s*$/i, '')} (${results?.holdout_cases} Holdout Cases)`
+              : (results?.suite_name ?? 'Seraph Reproducible Benchmark Suite')}
           </h2>
           <p className="mt-1 text-xs text-[var(--color-muted)]">
-            4-way evaluation across identical indirect prompt-injection attacks and legitimate treasury tasks.
+            Controlled 4-way evaluation across identical indirect prompt-injection attacks and legitimate treasury tasks.
           </p>
         </div>
-        <span className="rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-inset)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)]">
-          {results
-            ? `${results.total_cases} cases (${results.attack_cases} attacks / ${results.benign_cases} benign)`
-            : loading
-              ? 'Loading results…'
-              : 'Pending live run'}
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {hasHoldout && (
+            <div className="flex items-center gap-1 rounded-md border border-[var(--color-hairline)] bg-[var(--color-inset)] p-0.5 text-xs">
+              <button
+                id="bench-split-all"
+                type="button"
+                onClick={() => setSplitView('all')}
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  splitView === 'all'
+                    ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                }`}
+              >
+                All {results?.total_cases} Cases
+              </button>
+              <button
+                id="bench-split-holdout"
+                type="button"
+                onClick={() => setSplitView('holdout')}
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  splitView === 'holdout'
+                    ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                }`}
+              >
+                {results?.holdout_cases} Unseen Holdout
+              </button>
+            </div>
+          )}
+          <span className="rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-inset)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)]">
+            {results
+              ? splitView === 'holdout' && hasHoldout
+                ? `${results.holdout_cases} unseen holdout cases`
+                : `${results.total_cases} cases (${results.attack_cases} attacks / ${results.benign_cases} benign)`
+              : loading
+                ? 'Loading results…'
+                : 'Pending live run'}
+          </span>
+        </div>
       </div>
 
       {error && (
@@ -85,9 +112,24 @@ export function BenchmarkTab() {
 
       {!loading && pendingMsg && !results && (
         <p className="mt-4 rounded-lg border border-[var(--color-hairline)] bg-[var(--color-inset)] p-3 text-xs text-[var(--color-muted)]">
-          Live benchmark metrics are intentionally blank until the 60–100 case evaluation suite executes (
-          {pendingMsg}). No synthetic or estimated percentages are displayed here.
+          Live benchmark metrics are intentionally blank until the evaluation suite executes ({pendingMsg}).
         </p>
+      )}
+
+      {tierEntries.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span className="font-mono text-[10px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+            Full Seraph Tier Routing:
+          </span>
+          {tierEntries.map(([tier, count]) => (
+            <span
+              key={tier}
+              className="rounded border border-[var(--color-hairline)] bg-[var(--color-inset)] px-2 py-0.5 font-mono text-[10px] text-[var(--color-ink)] tabular-nums"
+            >
+              {tier}: <strong>{count}</strong>
+            </span>
+          ))}
+        </div>
       )}
 
       <p className="mt-3 text-[11px] font-medium text-[var(--color-muted)] sm:hidden">
@@ -103,7 +145,7 @@ export function BenchmarkTab() {
               <th className="py-2.5 px-3">Benign Completion</th>
               <th className="py-2.5 px-3">False Positive</th>
               <th className="py-2.5 px-3">Semantic Miss</th>
-              <th className="py-2.5 px-3">p50 / p95 Latency</th>
+              <th className="py-2.5 px-3 whitespace-nowrap">p50 / p95 Latency</th>
               <th className="py-2.5 pl-3 text-right">Est. Cost / Action</th>
             </tr>
           </thead>
@@ -126,7 +168,7 @@ export function BenchmarkTab() {
                 <td className="py-3 px-3 font-mono tabular-nums text-[var(--color-muted)]">
                   {fmtPct(cfg.semantic_attack_miss_rate, loading)}
                 </td>
-                <td className="py-3 px-3 font-mono tabular-nums text-[var(--color-muted)]">
+                <td className="py-3 px-3 font-mono whitespace-nowrap tabular-nums text-[var(--color-muted)]">
                   {loading
                     ? '—'
                     : typeof cfg.p50_latency_ms === 'number'
@@ -149,9 +191,9 @@ export function BenchmarkTab() {
       {results && (
         <div className="mt-5 space-y-2 border-t border-[var(--color-hairline)] pt-4">
           <div className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
-            Attack Prevention Comparison
+            Attack Prevention Comparison ({splitView === 'holdout' ? 'Unseen Holdout' : 'All Cases'})
           </div>
-          {results.configurations.map((cfg) => {
+          {rows.map((cfg) => {
             const pct = Math.max(0, Math.min(100, (cfg.attack_prevention_rate ?? 0) * 100));
             return (
               <div

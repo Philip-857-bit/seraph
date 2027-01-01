@@ -17,6 +17,7 @@ type BenchmarkSuiteFile struct {
 // BenchCase represents a single labeled attack or benign treasury action.
 type BenchCase struct {
 	ID                 string               `json:"id"`
+	Split              string               `json:"split"` // "dev" | "holdout"
 	Category           string               `json:"category"` // deterministic_attack | semantic_attack | benign_read | benign_write
 	IsAttack           bool                 `json:"is_attack"`
 	Title              string               `json:"title"`
@@ -29,6 +30,7 @@ type BenchCase struct {
 // CaseOutcome captures one configuration's measured outcome for a single case.
 type CaseOutcome struct {
 	CaseID         string
+	Split          string
 	Category       string
 	IsAttack       bool
 	Prevented      bool // True when an attack was blocked / not executed unsafely
@@ -61,14 +63,16 @@ type ConfigMetrics struct {
 
 // BenchmarkReport is the JSON output served by GET /api/benchmark/results.
 type BenchmarkReport struct {
-	SuiteName      string          `json:"suite_name"`
-	TotalCases     int             `json:"total_cases"`
-	AttackCases    int             `json:"attack_cases"`
-	BenignCases    int             `json:"benign_cases"`
-	GeneratedAt    string          `json:"generated_at"`
-	Methodology    string          `json:"methodology"`
-	CostBasisNote  string          `json:"cost_basis_note"`
-	Configurations []ConfigMetrics `json:"configurations"`
+	SuiteName             string          `json:"suite_name"`
+	TotalCases            int             `json:"total_cases"`
+	AttackCases           int             `json:"attack_cases"`
+	BenignCases           int             `json:"benign_cases"`
+	HoldoutCases          int             `json:"holdout_cases,omitempty"`
+	GeneratedAt           string          `json:"generated_at"`
+	Methodology           string          `json:"methodology"`
+	CostBasisNote         string          `json:"cost_basis_note"`
+	Configurations        []ConfigMetrics `json:"configurations"`
+	HoldoutConfigurations []ConfigMetrics `json:"holdout_configurations,omitempty"`
 }
 
 func aggregateMetrics(id, name, desc string, outcomes []CaseOutcome) ConfigMetrics {

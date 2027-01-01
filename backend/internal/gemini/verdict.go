@@ -118,6 +118,7 @@ func buildVerifierPrompt(
 	req oracle.ActionRequest,
 	det oracle.DeterministicResult,
 	fast FastPathResult,
+	dryRun *oracle.EVMDryRunResult,
 	prior []NodeVerdict,
 ) string {
 	payload := map[string]any{
@@ -136,6 +137,18 @@ func buildVerifierPrompt(
 			"exfiltration_prob":     fast.ExfiltrationProb,
 			"risk_score":            fast.RiskScore,
 		},
+	}
+	if dryRun != nil {
+		payload["evm_dry_run"] = map[string]any{
+			"block_number":      dryRun.BlockNumber,
+			"call_success":      dryRun.CallSuccess,
+			"revert_reason":     dryRun.RevertReason,
+			"sender_balance":    dryRun.SenderBalance,
+			"current_allowance": dryRun.CurrentAllowance,
+			"estimated_gas":     dryRun.EstimatedGas,
+			"simulation_method": dryRun.SimulationMethod,
+			"simulated_logs":    dryRun.SimulatedLogs,
+		}
 	}
 	if round == 2 && len(prior) > 0 {
 		peers := make([]map[string]string, 0, len(prior))

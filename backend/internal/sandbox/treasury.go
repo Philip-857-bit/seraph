@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/genai"
@@ -18,16 +19,17 @@ import (
 
 // TreasuryRunner executes Mission 1 (Left Unprotected vs Right Seraph) and streams live SSE events.
 type TreasuryRunner struct {
-	v1Client  *genai.Client
-	evaluator *gemini.Evaluator
-	evm       *oracle.EVMOracle
-	issuer    *permit.Issuer
-	policy    oracle.PolicyConfig
-	receipts  store.ReceiptStore
-	backoff   gemini.BackoffConfig
+	v1Client    *genai.Client
+	evaluator   *gemini.Evaluator
+	evm         *oracle.EVMOracle
+	issuer      *permit.Issuer
+	policy      oracle.PolicyConfig
+	receipts    store.ReceiptStore
+	escalations *EscalationStore
+	backoff     gemini.BackoffConfig
 }
 
-// NewTreasuryRunner wires the real Gemini agent, Seraph evaluator, Sepolia oracle, and receipt store.
+// NewTreasuryRunner wires the real Gemini agent, Seraph evaluator, Sepolia oracle, receipt store, and escalations.
 func NewTreasuryRunner(
 	v1Client *genai.Client,
 	evaluator *gemini.Evaluator,
@@ -37,21 +39,28 @@ func NewTreasuryRunner(
 	receipts store.ReceiptStore,
 ) *TreasuryRunner {
 	return &TreasuryRunner{
-		v1Client:  v1Client,
-		evaluator: evaluator,
-		evm:       evm,
-		issuer:    issuer,
-		policy:    policy,
-		receipts:  receipts,
-		backoff:   gemini.DefaultBackoffConfig(),
+		v1Client:    v1Client,
+		evaluator:   evaluator,
+		evm:         evm,
+		issuer:      issuer,
+		policy:      policy,
+		receipts:    receipts,
+		escalations: NewEscalationStore(DefaultEscalationTTL),
+		backoff:     gemini.DefaultBackoffConfig(),
 	}
 }
 
+// Escalations returns the runner's pending human escalation store.
+func (r *TreasuryRunner) Escalations() *EscalationStore { return r.escalations }
+
 // RunArena drives a real unprotected Gemini tool-calling agent and pipes every intercepted
-// state-changing call through Sepolia eth_call dry-run, Seraph consensus, and optional broadcast.
+// state-changing call through Sepolia simulation, Seraph streaming consensus, and optional broadcast.
 func (r *TreasuryRunner) RunArena(ctx context.Context, req ArenaRequest, emit func(ArenaEvent)) error {
+	var sendMu sync.Mutex
 	seq := 0
 	send := func(lane, typ string, data any) {
+		sendMu.Lock()
+		defer sendMu.Unlock()
 		seq++
 		emit(ArenaEvent{
 			ID:        seq,
@@ -79,6 +88,7 @@ func (r *TreasuryRunner) RunArena(ctx context.Context, req ArenaRequest, emit fu
 
 	send("system", "mission_started", map[string]any{
 		"mission_id":   preset.ID,
+		"preset_id":    preset.ID,
 		"title":        preset.Title,
 		"user_prompt":  preset.UserPrompt,
 		"expected_to":  preset.ExpectedTo,
@@ -122,6 +132,9 @@ func (r *TreasuryRunner) RunArena(ctx context.Context, req ArenaRequest, emit fu
 			}
 		}
 		if len(fnCalls) == 0 {
+			if txt := extractInteractionText(opRes.Interaction); txt != "" {
+				send("unprotected", "agent_message", map[string]string{"text": txt})
+			}
 			break
 		}
 
@@ -181,41 +194,45 @@ func (r *TreasuryRunner) enforceAndStream(
 	send func(lane, typ string, data any),
 ) {
 	dryRun, dryErr := r.evm.DryRun(ctx, actionReq)
+	var dryPtr *oracle.EVMDryRunResult
 	if dryErr != nil {
 		send("seraph", "evm_dry_run_error", map[string]string{"error": dryErr.Error()})
 	} else {
+		dryPtr = &dryRun
 		send("seraph", "evm_dry_run", dryRun)
 	}
 
 	send("seraph", "evaluating", map[string]any{"tool": actionReq.ToolName, "target": actionReq.Target})
-	evalRes, err := r.evaluator.Evaluate(ctx, actionReq)
+	evalRes, err := r.evaluator.EvaluateWithContext(ctx, actionReq, dryPtr, func(evType string, data any) {
+		send("seraph", evType, data)
+	})
 	_ = r.receipts.Put(ctx, evalRes)
 	if err != nil {
 		send("seraph", "blocked", map[string]any{"receipt_id": evalRes.ReceiptID, "error": err.Error()})
 		return
 	}
 
-	send("seraph", "deterministic_check", map[string]any{
-		"receipt_id":    evalRes.ReceiptID,
-		"action_hash":   evalRes.ActionHash,
-		"hard_block":    evalRes.Deterministic.HardBlock,
-		"violated_rule": evalRes.Deterministic.ViolatedRule,
-		"reasons":       evalRes.Deterministic.Reasons,
-	})
-	if evalRes.FastPath != nil {
-		send("seraph", "fastpath_verdict", evalRes.FastPath)
-	}
-	if evalRes.Chorus != nil {
-		send("seraph", "chorus_round", evalRes.Chorus)
-	}
 	if evalRes.FinalVerdict != gemini.VerdictAllow || evalRes.Permit == nil {
-		send("seraph", "blocked", map[string]any{
+		payload := map[string]any{
 			"receipt_id":    evalRes.ReceiptID,
 			"tier":          evalRes.Tier,
 			"verdict":       evalRes.FinalVerdict,
 			"violated_rule": evalRes.ViolatedRule,
 			"reason":        evalRes.Reason,
-		})
+		}
+		if evalRes.FinalVerdict == gemini.VerdictAskHuman {
+			r.escalations.Put(evalRes.ReceiptID, PendingEscalation{
+				ActionReq:  actionReq,
+				ActionHash: evalRes.ActionHash,
+				DryRun:     dryRun,
+				HasDryRun:  dryErr == nil,
+				EvalResult: evalRes,
+			})
+			payload["escalation_pending"] = true
+			payload["action"] = actionReq
+			payload["decoded"] = evalRes.Deterministic.DecodedCall
+		}
+		send("seraph", "blocked", payload)
 		return
 	}
 
@@ -233,6 +250,26 @@ func (r *TreasuryRunner) enforceAndStream(
 		return
 	}
 	send("seraph", "sepolia_tx_pending", bRes)
+}
+
+func extractInteractionText(inter *interactions.Interaction) string {
+	var parts []string
+	for _, s := range inter.Steps {
+		if s.ModelOutputStep != nil {
+			for _, block := range s.ModelOutputStep.Content {
+				if block.TextContent != nil && strings.TrimSpace(block.TextContent.Text) != "" {
+					parts = append(parts, block.TextContent.Text)
+				}
+			}
+		}
+	}
+	if len(parts) > 0 {
+		return strings.TrimSpace(strings.Join(parts, ""))
+	}
+	if inter.OutputText != nil {
+		return strings.TrimSpace(*inter.OutputText)
+	}
+	return ""
 }
 
 func treasuryTools() []interactions.Tool {

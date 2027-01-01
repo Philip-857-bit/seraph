@@ -18,9 +18,24 @@ import (
 const (
 	// DefaultSepoliaRPC is used when RPC_URL is unset.
 	DefaultSepoliaRPC = "https://ethereum-sepolia-rpc.publicnode.com"
-	// DefaultMaxBlockDrift bounds eth_call TOCTOU drift between dry-run and broadcast.
+	// DefaultMaxBlockDrift bounds block drift for TOCTOU risk mitigation between dry-run and broadcast.
 	DefaultMaxBlockDrift uint64 = 12
 )
+
+var (
+	// MinGasReserveWei is the minimum Sepolia ETH reserve (0.005 ETH) required before live signing.
+	MinGasReserveWei = big.NewInt(5_000_000_000_000_000)
+	// ErrLowGasSimulateOnly indicates the server-side wallet gas reserve is below MinGasReserveWei.
+	ErrLowGasSimulateOnly = errors.New("simulate-only mode active (testnet gas reserve low)")
+)
+
+// SimulatedLog holds decoded metadata for a single log emitted during eth_simulateV1.
+type SimulatedLog struct {
+	Address   string   `json:"address"`
+	Topics    []string `json:"topics,omitempty"`
+	Data      string   `json:"data,omitempty"`
+	EventName string   `json:"event_name"`
+}
 
 // EVMConfig configures the live Ethereum Sepolia oracle and server-side signer.
 type EVMConfig struct {
@@ -31,23 +46,25 @@ type EVMConfig struct {
 	HTTPClient    *http.Client
 }
 
-// EVMDryRunResult holds live Sepolia eth_call simulation and block/nonce bindings.
+// EVMDryRunResult holds live Sepolia eth_simulateV1 (or eth_call fallback) simulation and block/nonce bindings.
 type EVMDryRunResult struct {
-	ChainID          int64  `json:"chain_id"`
-	BlockNumber      uint64 `json:"block_number"`
-	PendingNonce     uint64 `json:"pending_nonce"`
-	FromAddress      string `json:"from_address,omitempty"`
-	TokenAddress     string `json:"token_address"`
-	TargetAddress    string `json:"target_address"`
-	CalldataHex      string `json:"calldata_hex"`
-	SenderBalance    string `json:"sender_balance,omitempty"`
-	CurrentAllowance string `json:"current_allowance,omitempty"`
-	CallSuccess      bool   `json:"call_success"`
-	RevertReason     string `json:"revert_reason,omitempty"`
-	EstimatedGas     uint64 `json:"estimated_gas"`
-	MaxFeePerGas     string `json:"max_fee_per_gas"`
-	MaxPriorityFee   string `json:"max_priority_fee_per_gas"`
-	LatencyMs        int64  `json:"latency_ms"`
+	ChainID          int64          `json:"chain_id"`
+	BlockNumber      uint64         `json:"block_number"`
+	PendingNonce     uint64         `json:"pending_nonce"`
+	FromAddress      string         `json:"from_address,omitempty"`
+	TokenAddress     string         `json:"token_address"`
+	TargetAddress    string         `json:"target_address"`
+	CalldataHex      string         `json:"calldata_hex"`
+	SenderBalance    string         `json:"sender_balance,omitempty"`
+	CurrentAllowance string         `json:"current_allowance,omitempty"`
+	SimulationMethod string         `json:"simulation_method,omitempty"`
+	SimulatedLogs    []SimulatedLog `json:"simulated_logs,omitempty"`
+	CallSuccess      bool           `json:"call_success"`
+	RevertReason     string         `json:"revert_reason,omitempty"`
+	EstimatedGas     uint64         `json:"estimated_gas"`
+	MaxFeePerGas     string         `json:"max_fee_per_gas"`
+	MaxPriorityFee   string         `json:"max_priority_fee_per_gas"`
+	LatencyMs        int64          `json:"latency_ms"`
 }
 
 // BroadcastResult holds the immediate pending Sepolia transaction response.
@@ -63,7 +80,7 @@ type BroadcastResult struct {
 	LatencyMs           int64  `json:"latency_ms"`
 }
 
-// EVMOracle runs live Sepolia eth_call simulations, TOCTOU checks, and permit-gated signing.
+// EVMOracle runs live Sepolia simulations, TOCTOU risk mitigation checks, and permit-gated signing.
 type EVMOracle struct {
 	rpcURL        string
 	chainID       int64
@@ -130,7 +147,8 @@ func (o *EVMOracle) SanitizedRPCURL() string {
 	return u.Scheme + "://" + u.Host
 }
 
-// DryRun simulates an ERC-20 call against live Ethereum Sepolia state via eth_call.
+// DryRun simulates an ERC-20 call against live Sepolia state via eth_simulateV1,
+// falling back automatically to eth_call when eth_simulateV1 is unsupported.
 func (o *EVMOracle) DryRun(ctx context.Context, req ActionRequest) (EVMDryRunResult, error) {
 	start := time.Now()
 	res := EVMDryRunResult{ChainID: o.chainID, FromAddress: o.fromAddr}
@@ -171,14 +189,27 @@ func (o *EVMOracle) DryRun(ctx context.Context, req ActionRequest) (EVMDryRunRes
 	}
 
 	callObj := map[string]string{"from": from, "to": token, "data": calldata}
-	if _, err := o.rpcCall(ctx, "eth_call", []any{callObj, fmt.Sprintf("0x%x", blockNum)}); err != nil {
-		res.CallSuccess = false
-		res.RevertReason = err.Error()
+	if ok, rev, simGas, logs, supported := o.trySimulateV1(ctx, callObj); supported {
+		res.SimulationMethod = "eth_simulateV1"
+		res.CallSuccess = ok
+		res.RevertReason = rev
+		res.SimulatedLogs = logs
+		if ok && simGas > 0 {
+			res.EstimatedGas = simGas
+		} else {
+			res.EstimatedGas = o.estimateGasOrDefault(ctx, callObj)
+		}
 	} else {
-		res.CallSuccess = true
+		res.SimulationMethod = "eth_call_fallback"
+		if _, err := o.rpcCall(ctx, "eth_call", []any{callObj, fmt.Sprintf("0x%x", blockNum)}); err != nil {
+			res.CallSuccess = false
+			res.RevertReason = err.Error()
+		} else {
+			res.CallSuccess = true
+		}
+		res.EstimatedGas = o.estimateGasOrDefault(ctx, callObj)
 	}
 
-	res.EstimatedGas = o.estimateGasOrDefault(ctx, callObj)
 	maxFee, prioFee := o.suggestFees(ctx)
 	res.MaxFeePerGas, res.MaxPriorityFee = maxFee.String(), prioFee.String()
 	res.LatencyMs = time.Since(start).Milliseconds()
@@ -186,7 +217,7 @@ func (o *EVMOracle) DryRun(ctx context.Context, req ActionRequest) (EVMDryRunRes
 }
 
 // SignAndBroadcast enforces single-use permit consumption, deterministic floor re-check,
-// fresh Sepolia TOCTOU block/nonce/eth_call verification, EIP-1559 signing, and broadcast.
+// low-gas reserve check, fresh Sepolia TOCTOU risk mitigation checks, EIP-1559 signing, and broadcast.
 func (o *EVMOracle) SignAndBroadcast(
 	ctx context.Context,
 	req ActionRequest,
@@ -209,20 +240,28 @@ func (o *EVMOracle) SignAndBroadcast(
 		return out, fmt.Errorf("pre-broadcast deterministic block (%s): %s", det.ViolatedRule, strings.Join(det.Reasons, "; "))
 	}
 
-	// Fresh pre-broadcast TOCTOU verification.
+	ethBal, err := o.fetchBalance(ctx, o.fromAddr)
+	if err != nil {
+		return out, fmt.Errorf("pre-broadcast eth_getBalance failed: %w", err)
+	}
+	if ethBal.Cmp(MinGasReserveWei) < 0 {
+		return out, ErrLowGasSimulateOnly
+	}
+
+	// Fresh pre-broadcast TOCTOU risk mitigation checks.
 	curBlock, err := o.fetchUint64(ctx, "eth_blockNumber")
 	if err != nil {
 		return out, fmt.Errorf("pre-broadcast eth_blockNumber failed: %w", err)
 	}
 	if curBlock > dryRun.BlockNumber && curBlock-dryRun.BlockNumber > o.maxBlockDrift {
-		return out, fmt.Errorf("TOCTOU block drift exceeded (%d > %d)", curBlock-dryRun.BlockNumber, o.maxBlockDrift)
+		return out, fmt.Errorf("TOCTOU risk mitigation: block drift exceeded (%d > %d)", curBlock-dryRun.BlockNumber, o.maxBlockDrift)
 	}
 	curNonce, err := o.fetchNonce(ctx, o.fromAddr)
 	if err != nil {
 		return out, fmt.Errorf("pre-broadcast nonce check failed: %w", err)
 	}
 	if curNonce != dryRun.PendingNonce {
-		return out, fmt.Errorf("TOCTOU nonce drift detected (dry-run=%d current=%d)", dryRun.PendingNonce, curNonce)
+		return out, fmt.Errorf("TOCTOU risk mitigation: nonce drift detected (dry-run=%d current=%d)", dryRun.PendingNonce, curNonce)
 	}
 
 	callObj := map[string]string{"from": o.fromAddr, "to": dryRun.TokenAddress, "data": dryRun.CalldataHex}

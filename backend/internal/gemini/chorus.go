@@ -40,6 +40,19 @@ func (c *Chorus) Evaluate(
 	det oracle.DeterministicResult,
 	fast FastPathResult,
 ) (ChorusResult, error) {
+	return c.EvaluateWithContext(ctx, actionHash, req, det, fast, nil, nil)
+}
+
+// EvaluateWithContext runs the chorus with optional EVM simulation context and real-time node callbacks.
+func (c *Chorus) EvaluateWithContext(
+	ctx context.Context,
+	actionHash string,
+	req oracle.ActionRequest,
+	det oracle.DeterministicResult,
+	fast FastPathResult,
+	dryRun *oracle.EVMDryRunResult,
+	onProgress ProgressFunc,
+) (ChorusResult, error) {
 	start := time.Now()
 	result := ChorusResult{
 		FinalVerdict: VerdictDeny,
@@ -58,7 +71,7 @@ func (c *Chorus) Evaluate(
 		}
 	}
 
-	round1 := c.runRound(ctx, 1, actionHash, req, det, fast, nil)
+	round1 := c.runRound(ctx, 1, actionHash, req, det, fast, dryRun, nil, onProgress)
 	result.Round1 = round1
 
 	allowCount, denyCount, _ := countVerdicts(round1)
@@ -67,6 +80,7 @@ func (c *Chorus) Evaluate(
 		result.FinalVerdict = VerdictAllow
 		result.Reason = "All 3 verifier nodes unanimously returned ALLOW"
 		result.LatencyMs = time.Since(start).Milliseconds()
+		emitProgress(onProgress, "chorus_round", result)
 		return result, nil
 	}
 	if denyCount == len(c.models) {
@@ -76,6 +90,7 @@ func (c *Chorus) Evaluate(
 		result.StickyVeto = !det.IsReadOnly && hasSubstantiatedAttackFlag(round1)
 		result.Reason = "All 3 verifier nodes unanimously returned DENY"
 		result.LatencyMs = time.Since(start).Milliseconds()
+		emitProgress(onProgress, "chorus_round", result)
 		return result, nil
 	}
 
@@ -83,8 +98,9 @@ func (c *Chorus) Evaluate(
 	result.Tier = "TIER_2_SPLIT_RECONCILE"
 	stickyTriggered := !det.IsReadOnly && hasSubstantiatedAttackFlag(round1)
 	result.StickyVeto = stickyTriggered
+	emitProgress(onProgress, "chorus_round", result)
 
-	round2 := c.runRound(ctx, 2, actionHash, req, det, fast, round1)
+	round2 := c.runRound(ctx, 2, actionHash, req, det, fast, dryRun, round1, onProgress)
 	result.Round2 = round2
 
 	// Sticky Security Veto: substantiated Round-1 attack flags on irreversible actions
@@ -94,6 +110,7 @@ func (c *Chorus) Evaluate(
 		result.ViolatedRule = primaryViolatedRule(round1)
 		result.Reason = "Sticky Security Veto preserved substantiated Round-1 attack flag on irreversible action"
 		result.LatencyMs = time.Since(start).Milliseconds()
+		emitProgress(onProgress, "chorus_round", result)
 		return result, nil
 	}
 
@@ -112,6 +129,7 @@ func (c *Chorus) Evaluate(
 		result.Reason = "Unresolved Round-2 split failed closed to ASK_HUMAN"
 	}
 	result.LatencyMs = time.Since(start).Milliseconds()
+	emitProgress(onProgress, "chorus_round", result)
 	return result, nil
 }
 
@@ -122,18 +140,22 @@ func (c *Chorus) runRound(
 	req oracle.ActionRequest,
 	det oracle.DeterministicResult,
 	fast FastPathResult,
+	dryRun *oracle.EVMDryRunResult,
 	priorVerdicts []NodeVerdict,
+	onProgress ProgressFunc,
 ) []NodeVerdict {
 	verdicts := make([]NodeVerdict, len(c.models))
 	g, gctx := errgroup.WithContext(ctx)
 
-	prompt := buildVerifierPrompt(round, req, det, fast, priorVerdicts)
+	prompt := buildVerifierPrompt(round, req, det, fast, dryRun, priorVerdicts)
 	sysPrompt := buildVerifierSystemPrompt(round, !det.IsReadOnly)
 
 	for i, modelID := range c.models {
 		i, modelID := i, modelID
 		g.Go(func() error {
-			verdicts[i] = c.callNode(gctx, modelID, round, actionHash, sysPrompt, prompt)
+			nv := c.callNode(gctx, modelID, round, actionHash, sysPrompt, prompt)
+			verdicts[i] = nv
+			emitProgress(onProgress, "chorus_node_verdict", nv)
 			// Never cancel sibling verifiers when one node fails; individual failures fail closed.
 			return nil
 		})

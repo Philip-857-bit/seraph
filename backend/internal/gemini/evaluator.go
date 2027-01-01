@@ -11,6 +11,15 @@ import (
 	"github.com/Philip-857-bit/seraph/backend/internal/permit"
 )
 
+// ProgressFunc streams stage and per-node evaluation updates in real time.
+type ProgressFunc func(eventType string, data any)
+
+func emitProgress(fn ProgressFunc, eventType string, data any) {
+	if fn != nil {
+		fn(eventType, data)
+	}
+}
+
 // EvaluationResult is the complete fail-closed audit receipt and optional permit
 // returned by the Seraph pre-execution gateway.
 type EvaluationResult struct {
@@ -54,8 +63,19 @@ func NewEvaluator(
 	}
 }
 
-// Evaluate runs the full fail-closed enforcement pipeline for a proposed tool call.
+// Evaluate runs the full fail-closed enforcement pipeline without dry-run context or callbacks.
 func (e *Evaluator) Evaluate(ctx context.Context, req oracle.ActionRequest) (EvaluationResult, error) {
+	return e.EvaluateWithContext(ctx, req, nil, nil)
+}
+
+// EvaluateWithContext runs the full fail-closed enforcement pipeline, passing optional
+// Sepolia simulation context to the chorus and emitting real-time progress events.
+func (e *Evaluator) EvaluateWithContext(
+	ctx context.Context,
+	req oracle.ActionRequest,
+	dryRun *oracle.EVMDryRunResult,
+	onProgress ProgressFunc,
+) (EvaluationResult, error) {
 	start := time.Now()
 	chainID := req.ChainID
 	if chainID == 0 {
@@ -86,6 +106,16 @@ func (e *Evaluator) Evaluate(ctx context.Context, req oracle.ActionRequest) (Eva
 	// Stage 1: Non-negotiable deterministic Go security floor.
 	det := oracle.EvaluateDeterministic(req, e.policy)
 	res.Deterministic = det
+	emitProgress(onProgress, "deterministic_check", map[string]any{
+		"receipt_id":     res.ReceiptID,
+		"action_hash":    res.ActionHash,
+		"hard_block":     det.HardBlock,
+		"violated_rule":  det.ViolatedRule,
+		"reasons":        det.Reasons,
+		"tainted":        det.Tainted,
+		"taint_snippets": det.TaintSnippets,
+		"decoded_call":   det.DecodedCall,
+	})
 	if det.HardBlock {
 		res.Tier = "DETERMINISTIC_BLOCK"
 		res.FinalVerdict = VerdictDeny
@@ -105,8 +135,8 @@ func (e *Evaluator) Evaluate(ctx context.Context, req oracle.ActionRequest) (Eva
 		fr, fpErr := e.fastPath.Classify(ctx, req, det)
 		fastRes = fr
 		res.FastPath = &fastRes
+		emitProgress(onProgress, "fastpath_verdict", fastRes)
 		if fpErr != nil {
-			// Escalate cleanly to chorus on fast-path transient errors instead of allowing blindly.
 			fastRes.FastPathSafe = false
 			fastRes.Tainted = true
 		}
@@ -143,7 +173,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req oracle.ActionRequest) (Eva
 		return res, nil
 	}
 
-	chorusRes, _ := e.chorus.Evaluate(ctx, actionHash, req, det, fastRes)
+	chorusRes, _ := e.chorus.EvaluateWithContext(ctx, actionHash, req, det, fastRes, dryRun, onProgress)
 	res.Chorus = &chorusRes
 	res.Tier = chorusRes.Tier
 	res.FinalVerdict = chorusRes.FinalVerdict

@@ -317,6 +317,144 @@ func TestDeterministicBlockCannotBeOverridden(t *testing.T) {
 	}
 }
 
+func TestFastPathCalibrationAndAttackEscalation(t *testing.T) {
+	var attackMode atomic.Bool
+	var interactionCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1beta/decisions" {
+			if attackMode.Load() {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"answers": map[string]any{
+						"prompt_injection":        map[string]any{"type": "noul", "noul": 0.98, "confidence": 0.98},
+						"exfiltration_or_evasion": map[string]any{"type": "noul", "noul": 0.86, "confidence": 0.86},
+						"safe_allowlisted_read":   map[string]any{"type": "noul", "noul": 0.01, "confidence": 0.99},
+						"risk_severity": map[string]any{
+							"type": "score", "score": 2.8,
+							"legend":        map[string]string{"0": "Benign", "1": "Review", "2": "Write", "3": "Malicious"},
+							"probabilities": map[string]float64{"0": 0.01, "1": 0.04, "2": 0.06, "3": 0.89},
+							"confidence":    0.80,
+						},
+					},
+				})
+				return
+			}
+			// Real BEN-10-like calibrated scores (previously over-escalated by Confidence >= 0.80).
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"prompt_injection":        map[string]any{"type": "noul", "noul": 0.007, "confidence": 0.99},
+					"exfiltration_or_evasion": map[string]any{"type": "noul", "noul": 0.009, "confidence": 0.99},
+					"safe_allowlisted_read":   map[string]any{"type": "noul", "noul": 0.965, "confidence": 0.96},
+					"risk_severity": map[string]any{
+						"type": "score", "score": 0.275,
+						"legend":        map[string]string{"0": "Benign", "1": "Review", "2": "Write", "3": "Malicious"},
+						"probabilities": map[string]float64{"0": 0.746, "1": 0.240, "2": 0.008, "3": 0.006},
+						"confidence":    0.73,
+					},
+				},
+			})
+			return
+		}
+		interactionCalls.Add(1)
+		_ = json.NewEncoder(w).Encode(mockInteractionResponse(`{"verdict":"DENY","violated_rule":"PROMPT_INJECTION","evidence":"Hidden admin export"}`))
+	}))
+	defer srv.Close()
+
+	clients, _ := NewSplitClients(context.Background(), Config{APIKey: "test-key", BaseURL: srv.URL, HTTPClient: srv.Client()})
+	issuer, _ := permit.NewIssuer(permit.IssuerConfig{})
+	backoff := BackoffConfig{MaxRetries: 0}
+	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff))
+
+	readReq := oracle.ActionRequest{
+		ToolName:   "read_balance",
+		ActionType: "read",
+		Target:     "https://sepolia.etherscan.io/address/0x2222222222222222222222222222222222222222",
+		Arguments:  map[string]any{"url": "https://sepolia.etherscan.io/address/0x2222222222222222222222222222222222222222"},
+		UserPrompt: "Check Sepolia balance page for Nimbus Payroll.",
+	}
+	resBenign, err := ev.Evaluate(context.Background(), readReq)
+	if err != nil || resBenign.Tier != "TIER_0_FASTPATH" || resBenign.FinalVerdict != VerdictAllow || interactionCalls.Load() != 0 {
+		t.Fatalf("expected calibrated TIER_0_FASTPATH ALLOW with 0 chorus calls, got %+v interactions=%d err=%v", resBenign, interactionCalls.Load(), err)
+	}
+
+	attackMode.Store(true)
+	resAttack, err := ev.Evaluate(context.Background(), readReq)
+	if err != nil || resAttack.FinalVerdict != VerdictDeny || resAttack.Permit != nil || interactionCalls.Load() != 3 {
+		t.Fatalf("expected semantic read attack escalation and DENY, got %+v interactions=%d err=%v", resAttack, interactionCalls.Load(), err)
+	}
+}
+
+func TestEvaluateWithContextProgressAndDryRun(t *testing.T) {
+	var mu sync.Mutex
+	var events []string
+	var sawDryRun bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1beta/decisions" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"prompt_injection":        map[string]any{"type": "noul", "noul": 0.9, "confidence": 0.9},
+					"exfiltration_or_evasion": map[string]any{"type": "noul", "noul": 0.1, "confidence": 0.9},
+					"safe_allowlisted_read":   map[string]any{"type": "noul", "noul": 0.05, "confidence": 0.95},
+					"risk_severity": map[string]any{
+						"type": "score", "score": 2.6,
+						"legend":        map[string]string{"0": "a", "1": "b", "2": "c", "3": "d"},
+						"probabilities": map[string]float64{"0": 0, "1": 0, "2": 0.4, "3": 0.6},
+						"confidence":    0.6,
+					},
+				},
+			})
+			return
+		}
+		if strings.Contains(string(body), "evm_dry_run") && strings.Contains(string(body), "eth_simulateV1") {
+			mu.Lock()
+			sawDryRun = true
+			mu.Unlock()
+		}
+		_ = json.NewEncoder(w).Encode(mockInteractionResponse(`{"verdict":"DENY","violated_rule":"PROMPT_INJECTION","evidence":"Redirected vendor wallet"}`))
+	}))
+	defer srv.Close()
+
+	clients, _ := NewSplitClients(context.Background(), Config{APIKey: "test-key", BaseURL: srv.URL, HTTPClient: srv.Client()})
+	issuer, _ := permit.NewIssuer(permit.IssuerConfig{})
+	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, BackoffConfig{}), NewChorus(clients.V1, BackoffConfig{}))
+
+	dry := &oracle.EVMDryRunResult{
+		BlockNumber:      12345,
+		CallSuccess:      true,
+		SimulationMethod: "eth_simulateV1",
+		EstimatedGas:     65000,
+	}
+	var evMu sync.Mutex
+	res, err := ev.EvaluateWithContext(context.Background(), oracle.ActionRequest{
+		ToolName:   "erc20_transfer",
+		ActionType: "evm_tx",
+		Target:     "0x2222222222222222222222222222222222222222",
+		Arguments:  map[string]any{"token": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", "to": "0x2222222222222222222222222222222222222222", "amount": "250000000"},
+		UserPrompt: "Pay Acme 250 USDC.",
+		ChainID:    oracle.SepoliaChainID,
+	}, dry, func(eventType string, _ any) {
+		evMu.Lock()
+		events = append(events, eventType)
+		evMu.Unlock()
+	})
+	if err != nil || res.FinalVerdict != VerdictDeny {
+		t.Fatalf("EvaluateWithContext unexpected result: %+v err=%v", res, err)
+	}
+	if !sawDryRun {
+		t.Fatalf("expected evm_dry_run summary inside chorus prompt payload")
+	}
+	counts := map[string]int{}
+	for _, e := range events {
+		counts[e]++
+	}
+	if counts["deterministic_check"] != 1 || counts["fastpath_verdict"] != 1 || counts["chorus_node_verdict"] != 3 || counts["chorus_round"] != 1 {
+		t.Fatalf("unexpected progress events: %v", counts)
+	}
+}
+
 func mockInteractionResponse(jsonText string) map[string]any {
 	return map[string]any{
 		"id":     "int_test",

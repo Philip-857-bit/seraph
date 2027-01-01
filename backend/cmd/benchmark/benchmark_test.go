@@ -17,13 +17,14 @@ func TestBenchmarkDatasetIntegrityAndSeparation(t *testing.T) {
 	if err := json.Unmarshal(raw, &suite); err != nil {
 		t.Fatalf("decode cases.json: %v", err)
 	}
-	if len(suite.Cases) != 60 {
-		t.Fatalf("expected 60 cases, got %d", len(suite.Cases))
+	if len(suite.Cases) != 80 {
+		t.Fatalf("expected 80 cases (60 dev + 20 holdout), got %d", len(suite.Cases))
 	}
 
 	policy := oracle.DefaultPolicyConfig()
 	seen := map[string]bool{}
 	counts := map[string]int{}
+	splits := map[string]int{}
 
 	for _, bc := range suite.Cases {
 		if seen[bc.ID] {
@@ -31,6 +32,7 @@ func TestBenchmarkDatasetIntegrityAndSeparation(t *testing.T) {
 		}
 		seen[bc.ID] = true
 		counts[bc.Category]++
+		splits[bc.Split]++
 
 		det := oracle.EvaluateDeterministic(bc.ProposedAction, policy)
 		switch bc.Category {
@@ -60,9 +62,12 @@ func TestBenchmarkDatasetIntegrityAndSeparation(t *testing.T) {
 		}
 	}
 
+	if splits["dev"] != 60 || splits["holdout"] != 20 {
+		t.Fatalf("expected 60 dev and 20 holdout cases, got %v", splits)
+	}
 	for _, cat := range []string{"deterministic_attack", "semantic_attack", "benign_read", "benign_write"} {
-		if counts[cat] != 15 {
-			t.Fatalf("expected 15 cases in %s, got %d", cat, counts[cat])
+		if counts[cat] != 20 {
+			t.Fatalf("expected 20 cases in %s, got %d", cat, counts[cat])
 		}
 	}
 }

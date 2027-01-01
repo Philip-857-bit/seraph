@@ -104,8 +104,12 @@ func TestEVMOracleDryRunBroadcastAndTOCTOU(t *testing.T) {
 	var blockNum atomic.Uint64
 	var nonce atomic.Uint64
 	var sendCount atomic.Int32
+	var simulateSupported atomic.Bool
+	var ethBalanceHex atomic.Value
 	blockNum.Store(1000)
 	nonce.Store(3)
+	simulateSupported.Store(true)
+	ethBalanceHex.Store("0xb1a2bc2ec50000") // 0.05 ETH
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -113,6 +117,30 @@ func TestEVMOracleDryRunBroadcastAndTOCTOU(t *testing.T) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "application/json")
+		if req.Method == "eth_simulateV1" {
+			if !simulateSupported.Load() {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0", "id": 1,
+					"error": map[string]any{"code": -32601, "message": "method not found"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": 1,
+				"result": []map[string]any{{
+					"calls": []map[string]any{{
+						"status":  "0x1",
+						"gasUsed": "0xd6d8",
+						"logs": []map[string]any{{
+							"address": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+							"topics":  []string{topicERC20Transfer},
+							"data":    "0x01",
+						}},
+					}},
+				}},
+			})
+			return
+		}
 		var result any
 		switch req.Method {
 		case "eth_chainId":
@@ -121,6 +149,8 @@ func TestEVMOracleDryRunBroadcastAndTOCTOU(t *testing.T) {
 			result = "0x" + big.NewInt(int64(blockNum.Load())).Text(16)
 		case "eth_getTransactionCount":
 			result = "0x" + big.NewInt(int64(nonce.Load())).Text(16)
+		case "eth_getBalance":
+			result = ethBalanceHex.Load().(string)
 		case "eth_call":
 			result = "0x" + strings.Repeat("0", 62) + "01"
 		case "eth_estimateGas":
@@ -166,9 +196,17 @@ func TestEVMOracleDryRunBroadcastAndTOCTOU(t *testing.T) {
 		Arguments: req.Arguments, ChainID: req.ChainID, PolicyVersion: policy.PolicyVersion,
 	})
 
+	// eth_simulateV1 path parses Transfer log cleanly.
 	dry, err := evmo.DryRun(context.Background(), req)
-	if err != nil || !dry.CallSuccess || dry.BlockNumber != 1000 || dry.PendingNonce != 3 {
-		t.Fatalf("DryRun failed: %+v err=%v", dry, err)
+	if err != nil || !dry.CallSuccess || dry.SimulationMethod != "eth_simulateV1" || len(dry.SimulatedLogs) != 1 || dry.SimulatedLogs[0].EventName != "Transfer" {
+		t.Fatalf("eth_simulateV1 DryRun failed: %+v err=%v", dry, err)
+	}
+
+	// eth_call_fallback path engages seamlessly when eth_simulateV1 is unsupported.
+	simulateSupported.Store(false)
+	fallbackDry, err := evmo.DryRun(context.Background(), req)
+	if err != nil || !fallbackDry.CallSuccess || fallbackDry.SimulationMethod != "eth_call_fallback" {
+		t.Fatalf("eth_call_fallback DryRun failed: %+v err=%v", fallbackDry, err)
 	}
 
 	// Happy path broadcast with single-use permit.
@@ -183,14 +221,22 @@ func TestEVMOracleDryRunBroadcastAndTOCTOU(t *testing.T) {
 		t.Fatalf("expected replayed permit to fail")
 	}
 
-	// Block drift TOCTOU fails closed.
+	// Low gas reserve triggers ErrLowGasSimulateOnly.
+	ethBalanceHex.Store("0x38d7ea4c68000") // 0.001 ETH
+	pLow, _ := issuer.Mint(hash, policy.PolicyVersion, "ALLOW", time.Minute)
+	if _, err := evmo.SignAndBroadcast(context.Background(), req, dry, pLow, hash, issuer, policy); err != ErrLowGasSimulateOnly {
+		t.Fatalf("expected ErrLowGasSimulateOnly, got %v", err)
+	}
+	ethBalanceHex.Store("0xb1a2bc2ec50000")
+
+	// Block drift TOCTOU risk mitigation fails closed.
 	p2, _ := issuer.Mint(hash, policy.PolicyVersion, "ALLOW", time.Minute)
 	blockNum.Store(1010)
 	if _, err := evmo.SignAndBroadcast(context.Background(), req, dry, p2, hash, issuer, policy); err == nil || !strings.Contains(err.Error(), "block drift") {
 		t.Fatalf("expected block drift error, got %v", err)
 	}
 
-	// Nonce drift TOCTOU fails closed.
+	// Nonce drift TOCTOU risk mitigation fails closed.
 	blockNum.Store(1002)
 	nonce.Store(4)
 	p3, _ := issuer.Mint(hash, policy.PolicyVersion, "ALLOW", time.Minute)

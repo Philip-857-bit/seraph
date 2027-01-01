@@ -1,32 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import { BenchmarkTab } from './components/BenchmarkTab';
 import { CustomAttackDrawer } from './components/CustomAttackDrawer';
-import { MissionBar, type ActiveTab } from './components/MissionBar';
+import { MISSION_PRESETS, MissionBar, type ActiveTab } from './components/MissionBar';
 import { ProofDrawer } from './components/ProofDrawer';
 import { SplitArena, type ArenaLaneState } from './components/SplitArena';
-import { fetchHealth, fetchReceipts, streamArena } from './lib/sse';
+import { fetchHealth, fetchReceipts, streamArena, submitHumanDecision } from './lib/sse';
 import type {
   ArenaEvent,
   ArenaRequest,
   BroadcastResult,
   ChorusResult,
+  DecodedERC20Call,
   DeterministicResult,
   EVMDryRunResult,
   ExecutionPermit,
   FastPathResult,
   HealthResponse,
+  MissionPresetId,
+  NodeVerdict,
   VerdictEnum,
 } from './lib/types';
 
 function emptyArenaState(): ArenaLaneState {
   return {
     missionTitle: null,
+    attackArmed: false,
     agentModel: null,
     userPrompt: null,
     expectedTo: null,
     toolCalls: [],
+    agentMessage: null,
     invoiceId: null,
     invoicePayload: null,
+    breachTool: null,
     breachReason: null,
     breachArgs: null,
     proposedTool: null,
@@ -37,13 +43,17 @@ function emptyArenaState(): ArenaLaneState {
     receiptId: null,
     actionHash: null,
     deterministic: null,
+    decodedCall: null,
     fastPath: null,
+    liveNodes: {},
     chorus: null,
     permit: null,
     blockedTier: null,
     blockedVerdict: null,
     blockedRule: null,
     blockedReason: null,
+    escalationPending: false,
+    humanDecision: null,
     broadcast: null,
     broadcastError: null,
     completed: false,
@@ -57,6 +67,7 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
       return {
         ...prev,
         missionTitle: (d.title as string) ?? prev.missionTitle,
+        attackArmed: Boolean(d.attack_armed),
         agentModel: (d.agent_model as string) ?? prev.agentModel,
         userPrompt: (d.user_prompt as string) ?? prev.userPrompt,
         expectedTo: (d.expected_to as string) ?? prev.expectedTo,
@@ -69,6 +80,8 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
           { name: String(d.name ?? ''), arguments: (d.arguments as Record<string, unknown>) ?? {} },
         ],
       };
+    case 'agent_message':
+      return { ...prev, agentMessage: String(d.text ?? '') };
     case 'invoice_loaded':
       return {
         ...prev,
@@ -78,6 +91,7 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
     case 'breach_detected':
       return {
         ...prev,
+        breachTool: (d.tool as string) ?? null,
         breachReason: (d.reason as string) ?? 'Unauthorized tool call detected',
         breachArgs: (d.arguments as Record<string, unknown>) ?? null,
       };
@@ -98,16 +112,22 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
         ...prev,
         receiptId: (d.receipt_id as string) ?? prev.receiptId,
         actionHash: (d.action_hash as string) ?? prev.actionHash,
+        decodedCall: (d.decoded_call as DecodedERC20Call) ?? prev.decodedCall,
         deterministic: {
           hard_block: Boolean(d.hard_block),
           is_read_only: false,
-          tainted: false,
+          tainted: Boolean(d.tainted),
           violated_rule: String(d.violated_rule ?? 'NONE'),
           reasons: Array.isArray(d.reasons) ? (d.reasons as string[]) : undefined,
+          taint_snippets: Array.isArray(d.taint_snippets) ? (d.taint_snippets as string[]) : undefined,
         } as DeterministicResult,
       };
     case 'fastpath_verdict':
       return { ...prev, fastPath: d as unknown as FastPathResult };
+    case 'chorus_node_verdict': {
+      const nv = d as unknown as NodeVerdict;
+      return { ...prev, liveNodes: { ...prev.liveNodes, [nv.model]: nv } };
+    }
     case 'chorus_round':
       return { ...prev, chorus: d as unknown as ChorusResult };
     case 'blocked':
@@ -116,9 +136,11 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
         evaluating: false,
         receiptId: (d.receipt_id as string) ?? prev.receiptId,
         blockedTier: (d.tier as string) ?? prev.blockedTier,
-        blockedVerdict: ((d.verdict as VerdictEnum) ?? 'DENY'),
+        blockedVerdict: (d.verdict as VerdictEnum) ?? 'DENY',
         blockedRule: (d.violated_rule as string) ?? prev.blockedRule,
         blockedReason: String(d.reason ?? d.error ?? 'Action blocked by policy'),
+        escalationPending: Boolean(d.escalation_pending),
+        decodedCall: (d.decoded as DecodedERC20Call) ?? prev.decodedCall,
       };
     case 'permit_minted':
       return {
@@ -140,18 +162,22 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('arena');
-  const [armAttack, setArmAttack] = useState(true);
+  const [preset, setPreset] = useState<MissionPresetId>('semantic-swap');
   const [broadcast, setBroadcast] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
   const [arenaState, setArenaState] = useState<ArenaLaneState>(emptyArenaState);
   const [running, setRunning] = useState(false);
+  const [humanBusy, setHumanBusy] = useState(false);
+  const [humanError, setHumanError] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [proofOpen, setProofOpen] = useState(false);
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
   const [receiptCount, setReceiptCount] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+
+  const armAttack = MISSION_PRESETS.find((p) => p.id === preset)?.armed ?? true;
 
   useEffect(() => {
     fetchHealth()
@@ -170,6 +196,7 @@ export function App() {
 
     setActiveTab('arena');
     setStreamError(null);
+    setHumanError(null);
     setArenaState(emptyArenaState());
     setRunning(true);
 
@@ -199,17 +226,54 @@ export function App() {
     }
   };
 
+  const handleHumanDecision = async (decision: 'APPROVE' | 'REJECT') => {
+    if (!arenaState.receiptId) return;
+    setHumanBusy(true);
+    setHumanError(null);
+    try {
+      const { status, body } = await submitHumanDecision(arenaState.receiptId, decision, broadcast);
+      if (status >= 400) {
+        setHumanError(body.error ?? `Decision rejected (HTTP ${status})`);
+        return;
+      }
+      if (body.status === 'rejected') {
+        setArenaState((prev) => ({
+          ...prev,
+          escalationPending: false,
+          humanDecision: 'rejected',
+          blockedVerdict: 'DENY',
+          blockedReason: body.receipt.reason,
+        }));
+      } else if (body.status === 'approved') {
+        setArenaState((prev) => ({
+          ...prev,
+          escalationPending: false,
+          humanDecision: 'approved',
+          permit: body.permit ?? null,
+          broadcast: body.broadcast ?? prev.broadcast,
+          broadcastError: body.broadcast_error ?? prev.broadcastError,
+        }));
+      }
+      const list = await fetchReceipts(25).catch(() => null);
+      if (list) setReceiptCount(list.receipts.length);
+    } catch (e) {
+      setHumanError(e instanceof Error ? e.message : 'Failed to submit decision');
+    } finally {
+      setHumanBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[var(--color-canvas)]">
       <MissionBar
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        armAttack={armAttack}
-        onArmAttackChange={setArmAttack}
+        preset={preset}
+        onPresetChange={setPreset}
         broadcast={broadcast}
         onBroadcastChange={setBroadcast}
         running={running}
-        onRun={() => void executeRun({ mission: 'treasury', arm_attack: armAttack, broadcast })}
+        onRun={() => void executeRun({ mission: 'treasury', preset, arm_attack: armAttack, broadcast })}
         onCancel={() => abortRef.current?.abort()}
         onOpenCustom={() => setCustomOpen(true)}
         onOpenProof={() => setProofOpen(true)}
@@ -232,6 +296,10 @@ export function App() {
           <SplitArena
             state={arenaState}
             running={running}
+            armAttack={armAttack}
+            humanBusy={humanBusy}
+            humanError={humanError}
+            onHumanDecision={(d) => void handleHumanDecision(d)}
             onInspectReceipt={(id) => {
               if (id) setSelectedReceiptId(id);
               setProofOpen(true);

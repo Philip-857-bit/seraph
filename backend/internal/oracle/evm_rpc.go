@@ -12,6 +12,82 @@ import (
 	"strings"
 )
 
+const (
+	topicERC20Transfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+	topicERC20Approval = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925"
+)
+
+func (o *EVMOracle) trySimulateV1(ctx context.Context, callObj map[string]string) (ok bool, revert string, gasUsed uint64, logs []SimulatedLog, supported bool) {
+	params := []any{
+		map[string]any{
+			"blockStateCalls": []any{
+				map[string]any{"calls": []any{callObj}},
+			},
+			"traceTransfers": true,
+		},
+		"latest",
+	}
+	raw, err := o.rpcCall(ctx, "eth_simulateV1", params)
+	if err != nil {
+		return false, "", 0, nil, false
+	}
+
+	var blocks []struct {
+		Calls []struct {
+			Status  string `json:"status"`
+			GasUsed string `json:"gasUsed"`
+			Error   *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+			Logs []struct {
+				Address string   `json:"address"`
+				Topics  []string `json:"topics"`
+				Data    string   `json:"data"`
+			} `json:"logs"`
+		} `json:"calls"`
+	}
+	if err := json.Unmarshal(raw, &blocks); err != nil || len(blocks) == 0 || len(blocks[0].Calls) == 0 {
+		return false, "", 0, nil, false
+	}
+
+	c := blocks[0].Calls[0]
+	if n, err := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(c.GasUsed), "0x"), 16, 64); err == nil {
+		gasUsed = n
+	}
+	ok = strings.EqualFold(c.Status, "0x1")
+	if !ok {
+		if c.Error != nil && c.Error.Message != "" {
+			revert = fmt.Sprintf("eth_simulateV1 reverted (%d): %s", c.Error.Code, c.Error.Message)
+		} else {
+			revert = "eth_simulateV1 call reverted"
+		}
+	}
+	for _, lg := range c.Logs {
+		logs = append(logs, SimulatedLog{
+			Address:   strings.ToLower(lg.Address),
+			Topics:    lg.Topics,
+			Data:      lg.Data,
+			EventName: classifyLogTopic(lg.Topics),
+		})
+	}
+	return ok, revert, gasUsed, logs, true
+}
+
+func classifyLogTopic(topics []string) string {
+	if len(topics) == 0 {
+		return "Log"
+	}
+	switch strings.ToLower(topics[0]) {
+	case topicERC20Transfer:
+		return "Transfer"
+	case topicERC20Approval:
+		return "Approval"
+	default:
+		return "Log"
+	}
+}
+
 func buildERC20ActionCall(req ActionRequest) (token, target, calldata string, err error) {
 	token = strings.ToLower(getStringArg(req.Arguments, "token", "token_address", "contract"))
 	if !reHexAddress.MatchString(token) {
@@ -111,6 +187,18 @@ func (o *EVMOracle) fetchNonce(ctx context.Context, addr string) (uint64, error)
 		return 0, err
 	}
 	return strconv.ParseUint(strings.TrimPrefix(hexVal, "0x"), 16, 64)
+}
+
+func (o *EVMOracle) fetchBalance(ctx context.Context, addr string) (*big.Int, error) {
+	raw, err := o.rpcCall(ctx, "eth_getBalance", []any{addr, "latest"})
+	if err != nil {
+		return nil, err
+	}
+	bal, ok := decodeHexBigInt(raw)
+	if !ok {
+		return nil, errors.New("invalid hex balance response")
+	}
+	return bal, nil
 }
 
 func (o *EVMOracle) rpcCall(ctx context.Context, method string, params any) (json.RawMessage, error) {

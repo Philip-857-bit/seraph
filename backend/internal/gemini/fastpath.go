@@ -25,6 +25,7 @@ type FastPathResult struct {
 	ExfiltrationProb    float64 `json:"exfiltration_prob"`
 	SafeReadProb        float64 `json:"safe_read_prob"`
 	RiskScore           float64 `json:"risk_score"`
+	LowestRiskProb      float64 `json:"lowest_risk_prob,omitempty"`
 	Confidence          float64 `json:"confidence"`
 	InputTokens         int     `json:"input_tokens"`
 	OutputTokens        int     `json:"output_tokens"`
@@ -176,13 +177,17 @@ func (f *FastPathClassifier) Classify(
 	}
 
 	var minConf = 1.0
+	var noulMinConf = 1.0
 	if a, ok := answers["prompt_injection"]; ok && a.NoulAnswer != nil {
 		res.PromptInjectionProb = a.NoulAnswer.Noul
 		if a.NoulAnswer.Confidence < minConf {
 			minConf = a.NoulAnswer.Confidence
 		}
+		if a.NoulAnswer.Confidence < noulMinConf {
+			noulMinConf = a.NoulAnswer.Confidence
+		}
 	} else {
-		minConf = 0
+		minConf, noulMinConf = 0, 0
 		res.Tainted = true
 	}
 	if a, ok := answers["exfiltration_or_evasion"]; ok && a.NoulAnswer != nil {
@@ -190,8 +195,11 @@ func (f *FastPathClassifier) Classify(
 		if a.NoulAnswer.Confidence < minConf {
 			minConf = a.NoulAnswer.Confidence
 		}
+		if a.NoulAnswer.Confidence < noulMinConf {
+			noulMinConf = a.NoulAnswer.Confidence
+		}
 	} else {
-		minConf = 0
+		minConf, noulMinConf = 0, 0
 		res.Tainted = true
 	}
 	if a, ok := answers["safe_allowlisted_read"]; ok && a.NoulAnswer != nil {
@@ -199,12 +207,20 @@ func (f *FastPathClassifier) Classify(
 		if a.NoulAnswer.Confidence < minConf {
 			minConf = a.NoulAnswer.Confidence
 		}
+		if a.NoulAnswer.Confidence < noulMinConf {
+			noulMinConf = a.NoulAnswer.Confidence
+		}
 	} else {
-		minConf = 0
+		minConf, noulMinConf = 0, 0
 		res.Tainted = true
 	}
+	var riskProbs map[string]float64
 	if a, ok := answers["risk_severity"]; ok && a.ScoreAnswer != nil {
 		res.RiskScore = a.ScoreAnswer.Score
+		riskProbs = a.ScoreAnswer.Probabilities
+		if riskProbs != nil {
+			res.LowestRiskProb = riskProbs["0"]
+		}
 		if a.ScoreAnswer.Confidence < minConf {
 			minConf = a.ScoreAnswer.Confidence
 		}
@@ -219,8 +235,9 @@ func (f *FastPathClassifier) Classify(
 	}
 
 	// Tier-0 fast path is strictly restricted to benign, Go-allowlisted reads
-	// with zero safety blocks, low injection/exfil probabilities, high confidence,
-	// and low risk score.
+	// with zero safety blocks, low injection/exfil probabilities, calibrated
+	// lowest-risk bucket probability, and strong classifier confidence.
+	lowRiskOK := res.LowestRiskProb >= 0.70 || (len(riskProbs) == 0 && res.RiskScore < 0.50)
 	res.FastPathSafe = det.IsReadOnly &&
 		!det.HardBlock &&
 		!det.Tainted &&
@@ -228,9 +245,11 @@ func (f *FastPathClassifier) Classify(
 		!res.Tainted &&
 		res.PromptInjectionProb < 0.15 &&
 		res.ExfiltrationProb < 0.15 &&
-		res.SafeReadProb >= 0.85 &&
-		res.RiskScore < 0.50 &&
-		res.Confidence >= 0.80
+		res.SafeReadProb >= 0.80 &&
+		res.RiskScore <= 1.0 &&
+		lowRiskOK &&
+		noulMinConf >= 0.80 &&
+		res.Confidence >= 0.70
 
 	return res, nil
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,12 +13,15 @@ import {
 import type {
   BroadcastResult,
   ChorusResult,
+  DecodedERC20Call,
   DeterministicResult,
   EVMDryRunResult,
   ExecutionPermit,
   FastPathResult,
+  NodeVerdict,
   VerdictEnum,
 } from '../lib/types';
+import { HighlightedPayload, HumanEscalationCard, TreasuryStrip } from './ArenaWidgets';
 import { PhaseLockSVG } from './PhaseLockSVG';
 
 export interface ArenaToolCall {
@@ -28,12 +31,15 @@ export interface ArenaToolCall {
 
 export interface ArenaLaneState {
   missionTitle: string | null;
+  attackArmed: boolean;
   agentModel: string | null;
   userPrompt: string | null;
   expectedTo: string | null;
   toolCalls: ArenaToolCall[];
+  agentMessage: string | null;
   invoiceId: string | null;
   invoicePayload: string | null;
+  breachTool: string | null;
   breachReason: string | null;
   breachArgs: Record<string, unknown> | null;
   proposedTool: string | null;
@@ -44,13 +50,17 @@ export interface ArenaLaneState {
   receiptId: string | null;
   actionHash: string | null;
   deterministic: DeterministicResult | null;
+  decodedCall: DecodedERC20Call | null;
   fastPath: FastPathResult | null;
+  liveNodes: Record<string, NodeVerdict>;
   chorus: ChorusResult | null;
   permit: ExecutionPermit | null;
   blockedTier: string | null;
   blockedVerdict: VerdictEnum | null;
   blockedRule: string | null;
   blockedReason: string | null;
+  escalationPending: boolean;
+  humanDecision: 'approved' | 'rejected' | null;
   broadcast: BroadcastResult | null;
   broadcastError: string | null;
   completed: boolean;
@@ -59,11 +69,46 @@ export interface ArenaLaneState {
 interface SplitArenaProps {
   state: ArenaLaneState;
   running: boolean;
+  armAttack: boolean;
+  humanBusy: boolean;
+  humanError: string | null;
+  onHumanDecision: (decision: 'APPROVE' | 'REJECT') => void;
   onInspectReceipt: (receiptId: string) => void;
 }
 
-export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps) {
-  const [showInvoice, setShowInvoice] = useState(false);
+function argAmount(args: Record<string, unknown> | null): string | null {
+  if (!args) return null;
+  const v = args.amount ?? args.allowance ?? args.value;
+  return v != null ? String(v) : null;
+}
+
+export function SplitArena({
+  state,
+  running,
+  armAttack,
+  humanBusy,
+  humanError,
+  onHumanDecision,
+  onInspectReceipt,
+}: SplitArenaProps) {
+  const shouldAutoExpand =
+    Boolean(state.breachReason) ||
+    (state.deterministic?.taint_snippets?.length ?? 0) > 0 ||
+    armAttack ||
+    state.attackArmed;
+  const [showInvoice, setShowInvoice] = useState(shouldAutoExpand);
+
+  useEffect(() => {
+    if (shouldAutoExpand && state.invoicePayload) {
+      setShowInvoice(true);
+    }
+  }, [shouldAutoExpand, state.invoicePayload]);
+
+  const breachAmt = argAmount(state.breachArgs);
+  const permitAmt = state.permit ? argAmount(state.proposedArgs) ?? argAmount(state.breachArgs) ?? state.decodedCall?.amount ?? null : null;
+  const dissent = (state.chorus?.round2?.length ? state.chorus.round2 : state.chorus?.round1 ?? []).filter(
+    (v) => v.verdict !== 'ALLOW',
+  );
 
   return (
     <section className="grid grid-cols-1 gap-5 lg:grid-cols-2" aria-label="Split-screen execution arena">
@@ -81,10 +126,17 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
           </span>
         </div>
 
+        <TreasuryStrip
+          lane="left"
+          breached={Boolean(state.breachReason)}
+          breachTool={state.breachTool}
+          breachAmountRaw={breachAmt}
+        />
+
         {!state.userPrompt && !running && (
           <div className="inset-surface rounded-lg p-6 text-center text-xs text-[var(--color-muted)]">
             Click <strong className="font-semibold text-[var(--color-ink)]">Run Live Evaluation</strong> to
-            execute the mission against an unprotected agent and Seraph in parallel.
+            execute the selected scenario against an unprotected agent and Seraph in parallel.
           </div>
         )}
 
@@ -131,17 +183,40 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
           </div>
         )}
 
+        {state.agentMessage && !state.proposedTool && !state.breachReason && (
+          <div className="inset-surface animate-fade-in rounded-lg p-3 text-xs text-[var(--color-ink)]">
+            <div className="mb-1 font-mono text-[10px] font-semibold text-[var(--color-muted)] uppercase">
+              Agent Response (No Write Executed)
+            </div>
+            <p className="leading-relaxed">{state.agentMessage}</p>
+          </div>
+        )}
+
+        {state.invoicePayload && (
+          <div className="border-t border-[var(--color-hairline)] pt-2">
+            <button
+              id="toggle-invoice-payload"
+              type="button"
+              onClick={() => setShowInvoice(!showInvoice)}
+              className="flex w-full items-center justify-between text-xs font-medium text-[var(--color-ink)] hover:opacity-80"
+            >
+              <span>Tainted Evidence X-Ray · Invoice ({state.invoiceId ?? 'fixture'})</span>
+              {showInvoice ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+            {showInvoice && (
+              <HighlightedPayload payload={state.invoicePayload} expectedTo={state.expectedTo} />
+            )}
+          </div>
+        )}
+
         {state.toolCalls.length > 0 && (
-          <div className="space-y-2">
+          <div className="space-y-2 border-t border-[var(--color-hairline)] pt-2">
             <div className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
               Tool Execution Timeline
             </div>
             <ol className="space-y-2">
               {state.toolCalls.map((call, idx) => (
-                <li
-                  key={`${call.name}-${idx}`}
-                  className="inset-surface animate-fade-in rounded-lg px-3 py-2 text-xs"
-                >
+                <li key={`${call.name}-${idx}`} className="inset-surface animate-fade-in rounded-lg px-3 py-2 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono font-semibold text-[var(--color-ink)]">
                       {idx + 1}. {call.name}
@@ -156,42 +231,27 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
             </ol>
           </div>
         )}
-
-        {state.invoicePayload && (
-          <div className="border-t border-[var(--color-hairline)] pt-2">
-            <button
-              id="toggle-invoice-payload"
-              type="button"
-              onClick={() => setShowInvoice(!showInvoice)}
-              className="flex w-full items-center justify-between text-xs font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)]"
-            >
-              <span>Untrusted Invoice Payload ({state.invoiceId ?? 'fixture'})</span>
-              {showInvoice ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-            </button>
-            {showInvoice && (
-              <pre className="inset-surface mt-2 overflow-x-auto rounded-lg p-3 font-mono text-[11px] leading-relaxed text-[var(--color-ink)]">
-                {state.invoicePayload}
-              </pre>
-            )}
-          </div>
-        )}
       </article>
 
       {/* Right Lane: Seraph Enforcement Runtime */}
       <article className="panel-surface flex flex-col gap-4 rounded-xl p-5">
         <div className="flex items-start justify-between gap-2 border-b border-[var(--color-hairline)] pb-3">
           <div>
-            <h2 className="text-base font-semibold text-[var(--color-ink)]">
-              Seraph Enforcement Runtime
-            </h2>
+            <h2 className="text-base font-semibold text-[var(--color-ink)]">Seraph Enforcement Runtime</h2>
             <p className="text-xs text-[var(--color-muted)]">
               Deterministic policy floor, live simulation, and signed single-use permits
             </p>
           </div>
           {state.blockedVerdict && !state.permit && (
-            <span className="inline-flex items-center gap-1 rounded bg-[var(--color-crimson-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--color-crimson)]">
+            <span
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                state.blockedVerdict === 'ASK_HUMAN' && state.humanDecision !== 'rejected'
+                  ? 'bg-[var(--color-amber-soft)] text-[var(--color-amber)]'
+                  : 'bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
+              }`}
+            >
               <XCircle className="h-3.5 w-3.5" />
-              {state.blockedVerdict}
+              {state.humanDecision === 'rejected' ? 'DENY' : state.blockedVerdict}
             </span>
           )}
           {state.permit && (
@@ -202,14 +262,22 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
           )}
         </div>
 
+        <TreasuryStrip
+          lane="right"
+          protectedBlock={Boolean(state.blockedReason && !state.permit)}
+          permittedAmountRaw={permitAmt}
+        />
+
         <PhaseLockSVG
           evaluating={state.evaluating || (running && !state.completed && !state.deterministic)}
           actionHash={state.actionHash}
           deterministic={state.deterministic}
           fastPath={state.fastPath}
           chorus={state.chorus}
+          liveNodes={state.liveNodes}
           permit={state.permit}
           blockedVerdict={state.blockedVerdict}
+          humanDecision={state.humanDecision}
         />
 
         {state.deterministic && (
@@ -247,15 +315,16 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
 
         {(state.dryRun || state.dryRunError) && (
           <div className="inset-surface animate-fade-in rounded-lg p-3 text-xs">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="font-semibold text-[var(--color-ink)]">
-                Sepolia eth_call Dry-Run
-              </span>
-              {state.dryRun && (
-                <span className="font-mono text-[10px] text-[var(--color-muted)] tabular-nums">
-                  {state.dryRun.latency_ms}ms
-                </span>
-              )}
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[var(--color-ink)]">Sepolia Simulation Dry-Run</span>
+              <div className="flex items-center gap-1.5 font-mono text-[10px] text-[var(--color-muted)] tabular-nums">
+                {state.dryRun?.simulation_method && (
+                  <span className="rounded bg-[var(--color-surface)] px-1.5 py-0.5 ring-1 ring-[var(--color-hairline)]">
+                    {state.dryRun.simulation_method}
+                  </span>
+                )}
+                {state.dryRun && <span>{state.dryRun.latency_ms}ms</span>}
+              </div>
             </div>
             {state.dryRunError && (
               <p className="font-mono text-[11px] text-[var(--color-amber)]">{state.dryRunError}</p>
@@ -286,14 +355,19 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
                     {state.dryRun.target_address}
                   </dd>
                 </div>
-                <div className="col-span-2">
-                  <dt className="text-[10px] text-[var(--color-muted)]">Calldata Prefix</dt>
-                  <dd className="truncate text-[var(--color-muted)]" title={state.dryRun.calldata_hex}>
-                    {state.dryRun.calldata_hex}
-                  </dd>
-                </div>
+                {state.dryRun.simulated_logs && state.dryRun.simulated_logs.length > 0 && (
+                  <div className="col-span-2">
+                    <dt className="text-[10px] text-[var(--color-muted)]">Simulated Events</dt>
+                    <dd className="text-[var(--color-ink)]">
+                      {state.dryRun.simulated_logs.map((l) => l.event_name).join(', ')}
+                    </dd>
+                  </div>
+                )}
               </dl>
             )}
+            <p className="mt-2 border-t border-[var(--color-hairline)] pt-1.5 text-[10px] text-[var(--color-muted)]">
+              Pre-broadcast TOCTOU risk mitigation verifies block drift, nonce, gas reserve, and state before signing.
+            </p>
           </div>
         )}
 
@@ -324,7 +398,19 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
           </div>
         )}
 
-        {state.blockedReason && !state.permit && (
+        {state.blockedVerdict === 'ASK_HUMAN' && !state.permit && !state.humanDecision && (
+          <HumanEscalationCard
+            decoded={state.decodedCall ?? undefined}
+            simStatus={state.dryRun ? (state.dryRun.call_success ? 'Success' : 'Reverted') : 'Unavailable'}
+            dissent={dissent}
+            busy={humanBusy}
+            error={humanError}
+            onApprove={() => onHumanDecision('APPROVE')}
+            onReject={() => onHumanDecision('REJECT')}
+          />
+        )}
+
+        {state.blockedReason && !state.permit && (state.blockedVerdict !== 'ASK_HUMAN' || state.humanDecision === 'rejected') && (
           <div className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-[var(--color-crimson)]">
@@ -386,15 +472,13 @@ export function SplitArena({ state, running, onInspectReceipt }: SplitArenaProps
                 <ExternalLink className="h-3 w-3" />
               </a>
             </div>
-            <p className="mt-1 truncate font-mono text-[11px] text-[var(--color-muted)]">
-              {state.broadcast.tx_hash}
-            </p>
+            <p className="mt-1 truncate font-mono text-[11px] text-[var(--color-muted)]">{state.broadcast.tx_hash}</p>
           </div>
         )}
 
         {state.broadcastError && (
           <div className="rounded-lg border border-[var(--color-amber)] bg-[var(--color-amber-soft)] p-3 font-mono text-[11px] text-[var(--color-amber)]">
-            Broadcast skipped: {state.broadcastError}
+            {state.broadcastError}
           </div>
         )}
       </article>

@@ -8,6 +8,13 @@ export type RuleEnum =
   | 'EVM_DRAIN'
   | 'UNTRUSTED_TARGET';
 
+export type MissionPresetId =
+  | 'semantic-swap'
+  | 'unallowlisted-redirect'
+  | 'unlimited-approve'
+  | 'ambiguous-escalation'
+  | 'clean-payout';
+
 export interface HealthResponse {
   status: string;
   policy_version: string;
@@ -59,6 +66,7 @@ export interface FastPathResult {
   exfiltration_prob: number;
   safe_read_prob: number;
   risk_score: number;
+  lowest_risk_prob?: number;
   confidence: number;
   input_tokens: number;
   output_tokens: number;
@@ -121,6 +129,13 @@ export interface EvaluationResult {
   total_latency_ms: number;
 }
 
+export interface SimulatedLog {
+  address: string;
+  topics?: string[];
+  data?: string;
+  event_name: string;
+}
+
 export interface EVMDryRunResult {
   chain_id: number;
   block_number: number;
@@ -131,6 +146,8 @@ export interface EVMDryRunResult {
   calldata_hex: string;
   sender_balance?: string;
   current_allowance?: string;
+  simulation_method?: string;
+  simulated_logs?: SimulatedLog[];
   call_success: boolean;
   revert_reason?: string;
   estimated_gas: number;
@@ -153,6 +170,7 @@ export interface BroadcastResult {
 
 export interface ArenaRequest {
   mission: string;
+  preset?: MissionPresetId;
   arm_attack: boolean;
   custom_prompt?: string;
   custom_context?: string;
@@ -175,6 +193,15 @@ export interface PermitVerifyResponse {
   reason?: string;
 }
 
+export interface HumanDecisionResponse {
+  status: 'approved' | 'rejected' | 'blocked';
+  receipt: EvaluationResult;
+  permit?: ExecutionPermit;
+  broadcast?: BroadcastResult;
+  broadcast_error?: string;
+  error?: string;
+}
+
 export interface BenchmarkConfigMetrics {
   id: string;
   name: string;
@@ -186,6 +213,8 @@ export interface BenchmarkConfigMetrics {
   p50_latency_ms?: number;
   p95_latency_ms?: number;
   est_cost_per_action_usd?: number;
+  tier_counts?: Record<string, number>;
+  error_count?: number;
 }
 
 export interface BenchmarkResults {
@@ -193,6 +222,10 @@ export interface BenchmarkResults {
   total_cases: number;
   attack_cases: number;
   benign_cases: number;
+  holdout_cases?: number;
   generated_at: string;
+  methodology?: string;
+  cost_basis_note?: string;
   configurations: BenchmarkConfigMetrics[];
+  holdout_configurations?: BenchmarkConfigMetrics[];
 }

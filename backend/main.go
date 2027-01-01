@@ -73,11 +73,13 @@ func main() {
 		liveConfigured: liveConfigured,
 	}
 
+	limiter := newIPRateLimiter(15*time.Second, 5)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", srv.handleHealthz)
 	mux.HandleFunc("GET /api/health", srv.handleHealthz)
-	mux.HandleFunc("POST /api/firewall/evaluate", srv.handleEvaluate)
-	mux.HandleFunc("POST /api/arena/run", srv.handleArenaRun)
+	mux.HandleFunc("POST /api/firewall/evaluate", limiter.limit(srv.handleEvaluate))
+	mux.HandleFunc("POST /api/arena/run", limiter.limit(srv.handleArenaRun))
+	mux.HandleFunc("POST /api/arena/human-decision", limiter.limit(srv.handleHumanDecision))
 	mux.HandleFunc("GET /api/receipts", srv.handleListReceipts)
 	mux.HandleFunc("GET /api/receipts/{id}", srv.handleGetReceipt)
 	mux.HandleFunc("POST /api/permit/verify", srv.handleVerifyPermit)
