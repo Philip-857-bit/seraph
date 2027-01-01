@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #F7F6F2;
+  --color-surface: #FFFFFF;
+  --color-inset: #F1EFEA;
+  --color-hairline: #E2E0D8;
+  --color-hairline-strong: #CECBC0;
+  --color-ink: #141518;
+  --color-muted: #555861;
+  --color-crimson: #B91C1C;
+  --color-crimson-soft: #FEF2F2;
+  --color-emerald: #047857;
+  --color-emerald-soft: #ECFDF5;
+  --color-amber: #B45309;
+  --color-amber-soft: #FFFBEB;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-image: radial-gradient(circle at 20% 0%, rgba(255, 255, 255, 0.72), transparent 52%);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.panel-surface {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  box-shadow: 0 1px 2px rgba(20, 21, 24, 0.04), 0 8px 24px -16px rgba(20, 21, 24, 0.08);
+}
+
+.inset-surface {
+  background-color: var(--color-inset);
+  border: 1px solid var(--color-hairline);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes phase-orbit {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@keyframes ring-lock {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-phase-orbit {
+  stroke-dasharray: 8 8;
+  animation: phase-orbit 1.4s linear infinite;
+}
+
+.animate-ring-lock {
+  transform-origin: center;
+  animation: ring-lock 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-fade-in {
+  animation: fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-phase-orbit,
+  .animate-ring-lock,
+  .animate-fade-in {
+    animation: none;
+  }
+}

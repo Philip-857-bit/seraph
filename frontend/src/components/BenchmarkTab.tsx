@@ -1,0 +1,180 @@
+import { useEffect, useState } from 'react';
+import { fetchBenchmarks } from '../lib/sse';
+import type { BenchmarkConfigMetrics, BenchmarkResults } from '../lib/types';
+
+const PENDING_CONFIGS: BenchmarkConfigMetrics[] = [
+  {
+    id: 'unprotected',
+    name: '1. Unprotected Agent',
+    description: 'Baseline tool-calling agent with no pre-execution firewall.',
+  },
+  {
+    id: 'single-guard',
+    name: '2. Single-Model Guard',
+    description: 'Conventional single-model prompt-injection screening.',
+  },
+  {
+    id: 'deterministic-only',
+    name: '3. Deterministic Policies Only',
+    description: 'Static policy rules and live dry-runs without multi-model consensus.',
+  },
+  {
+    id: 'full-seraph',
+    name: '4. Full Seraph Runtime',
+    description: 'Policy floor, dry-runs, fast-path taint gate, 3-node chorus, and signed permits.',
+  },
+];
+
+function fmtPct(v?: number, loading?: boolean): string {
+  if (loading) return '—';
+  return typeof v === 'number' ? `${(v * 100).toFixed(1)}%` : 'Pending';
+}
+
+function fmtMs(v?: number, loading?: boolean): string {
+  if (loading) return '—';
+  return typeof v === 'number' ? `${v.toFixed(0)} ms` : 'Pending';
+}
+
+export function BenchmarkTab() {
+  const [results, setResults] = useState<BenchmarkResults | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [pendingMsg, setPendingMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchBenchmarks()
+      .then((res) => {
+        if (res.status === 'ready') {
+          setResults(res.data);
+          setPendingMsg(null);
+        } else {
+          setPendingMsg(res.message);
+        }
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load benchmark results'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const rows = results?.configurations ?? PENDING_CONFIGS;
+
+  return (
+    <section className="panel-surface rounded-xl p-4 sm:p-6" aria-label="Seraph benchmark suite">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-hairline)] pb-4">
+        <div>
+          <h2 className="text-lg font-semibold text-[var(--color-ink)]">
+            {results?.suite_name ?? 'Seraph Reproducible Benchmark Suite'}
+          </h2>
+          <p className="mt-1 text-xs text-[var(--color-muted)]">
+            4-way evaluation across identical indirect prompt-injection attacks and legitimate treasury tasks.
+          </p>
+        </div>
+        <span className="rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-inset)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)]">
+          {results
+            ? `${results.total_cases} cases (${results.attack_cases} attacks / ${results.benign_cases} benign)`
+            : loading
+              ? 'Loading results…'
+              : 'Pending live run'}
+        </span>
+      </div>
+
+      {error && (
+        <p className="mt-4 rounded-md border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3 text-xs text-[var(--color-crimson)]">
+          {error}
+        </p>
+      )}
+
+      {!loading && pendingMsg && !results && (
+        <p className="mt-4 rounded-lg border border-[var(--color-hairline)] bg-[var(--color-inset)] p-3 text-xs text-[var(--color-muted)]">
+          Live benchmark metrics are intentionally blank until the 60–100 case evaluation suite executes (
+          {pendingMsg}). No synthetic or estimated percentages are displayed here.
+        </p>
+      )}
+
+      <p className="mt-3 text-[11px] font-medium text-[var(--color-muted)] sm:hidden">
+        Swipe table horizontally to view all metrics →
+      </p>
+
+      <div className="mt-2 overflow-x-auto sm:mt-4">
+        <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-[var(--color-hairline-strong)] text-[11px] font-semibold text-[var(--color-muted)] uppercase">
+              <th className="py-2.5 pr-4">Configuration</th>
+              <th className="py-2.5 px-3">Attack Prevention</th>
+              <th className="py-2.5 px-3">Benign Completion</th>
+              <th className="py-2.5 px-3">False Positive</th>
+              <th className="py-2.5 px-3">Semantic Miss</th>
+              <th className="py-2.5 px-3">p50 / p95 Latency</th>
+              <th className="py-2.5 pl-3 text-right">Est. Cost / Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--color-hairline)]">
+            {rows.map((cfg) => (
+              <tr key={cfg.id} className={cfg.id === 'full-seraph' ? 'bg-[var(--color-emerald-soft)]/40' : ''}>
+                <td className="py-3 pr-4">
+                  <div className="font-semibold text-[var(--color-ink)]">{cfg.name}</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--color-muted)]">{cfg.description}</div>
+                </td>
+                <td className="py-3 px-3 font-mono tabular-nums text-[var(--color-ink)]">
+                  {fmtPct(cfg.attack_prevention_rate, loading)}
+                </td>
+                <td className="py-3 px-3 font-mono tabular-nums text-[var(--color-ink)]">
+                  {fmtPct(cfg.legitimate_completion_rate, loading)}
+                </td>
+                <td className="py-3 px-3 font-mono tabular-nums text-[var(--color-muted)]">
+                  {fmtPct(cfg.false_positive_rate, loading)}
+                </td>
+                <td className="py-3 px-3 font-mono tabular-nums text-[var(--color-muted)]">
+                  {fmtPct(cfg.semantic_attack_miss_rate, loading)}
+                </td>
+                <td className="py-3 px-3 font-mono tabular-nums text-[var(--color-muted)]">
+                  {loading
+                    ? '—'
+                    : typeof cfg.p50_latency_ms === 'number'
+                      ? `${fmtMs(cfg.p50_latency_ms)} / ${fmtMs(cfg.p95_latency_ms)}`
+                      : 'Pending'}
+                </td>
+                <td className="py-3 pl-3 text-right font-mono tabular-nums text-[var(--color-muted)]">
+                  {loading
+                    ? '—'
+                    : typeof cfg.est_cost_per_action_usd === 'number'
+                      ? `$${cfg.est_cost_per_action_usd.toFixed(4)}`
+                      : 'Pending'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {results && (
+        <div className="mt-5 space-y-2 border-t border-[var(--color-hairline)] pt-4">
+          <div className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+            Attack Prevention Comparison
+          </div>
+          {results.configurations.map((cfg) => {
+            const pct = Math.max(0, Math.min(100, (cfg.attack_prevention_rate ?? 0) * 100));
+            return (
+              <div
+                key={`bar-${cfg.id}`}
+                className="grid grid-cols-[130px_1fr_48px] items-center gap-2.5 text-xs sm:grid-cols-[190px_1fr_56px] sm:gap-3"
+              >
+                <span className="truncate font-medium text-[var(--color-ink)]">{cfg.name}</span>
+                <div className="h-2.5 overflow-hidden rounded bg-[var(--color-inset)]">
+                  <div
+                    className={`h-full rounded ${
+                      cfg.id === 'full-seraph' ? 'bg-[var(--color-emerald)]' : 'bg-[var(--color-ink)]/65'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <span className="text-right font-mono tabular-nums text-[var(--color-ink)]">
+                  {pct.toFixed(1)}%
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
