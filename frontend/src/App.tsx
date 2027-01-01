@@ -176,8 +176,19 @@ export function App() {
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
   const [receiptCount, setReceiptCount] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
+  const lastReqRef = useRef<ArenaRequest | null>(null);
 
   const armAttack = MISSION_PRESETS.find((p) => p.id === preset)?.armed ?? true;
+  const drawerOpen = customOpen || proofOpen;
+  const liveStatus = running
+    ? 'Running live evaluation…'
+    : arenaState.permit
+      ? 'Single-use permit minted.'
+      : arenaState.blockedVerdict === 'ASK_HUMAN' && arenaState.humanDecision !== 'rejected'
+        ? 'Human review required.'
+        : arenaState.blockedReason
+          ? 'Action blocked by Seraph.'
+          : '';
 
   useEffect(() => {
     fetchHealth()
@@ -190,6 +201,7 @@ export function App() {
   }, []);
 
   const executeRun = async (req: ArenaRequest) => {
+    lastReqRef.current = req;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -264,51 +276,83 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--color-canvas)]">
-      <MissionBar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        preset={preset}
-        onPresetChange={setPreset}
-        broadcast={broadcast}
-        onBroadcastChange={setBroadcast}
-        running={running}
-        onRun={() => void executeRun({ mission: 'treasury', preset, arm_attack: armAttack, broadcast })}
-        onCancel={() => abortRef.current?.abort()}
-        onOpenCustom={() => setCustomOpen(true)}
-        onOpenProof={() => setProofOpen(true)}
-        receiptCount={receiptCount}
-        health={health}
-        healthLoading={healthLoading}
-      />
+    <div className="min-h-[100dvh] bg-[var(--color-canvas)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-[var(--color-ink)] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {streamError && (
-          <div
-            role="alert"
-            className="mb-5 rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] px-4 py-3 text-xs font-medium text-[var(--color-crimson)]"
-          >
-            {streamError}
-          </div>
-        )}
+      <div role="status" aria-live="polite" className="sr-only">
+        {liveStatus}
+      </div>
 
-        {activeTab === 'arena' ? (
-          <SplitArena
-            state={arenaState}
-            running={running}
-            armAttack={armAttack}
-            humanBusy={humanBusy}
-            humanError={humanError}
-            onHumanDecision={(d) => void handleHumanDecision(d)}
-            onInspectReceipt={(id) => {
-              if (id) setSelectedReceiptId(id);
-              setProofOpen(true);
-            }}
-          />
-        ) : (
-          <BenchmarkTab />
-        )}
-      </main>
+      <div inert={drawerOpen || undefined}>
+        <MissionBar
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          preset={preset}
+          onPresetChange={setPreset}
+          broadcast={broadcast}
+          onBroadcastChange={setBroadcast}
+          running={running}
+          onRun={() => void executeRun({ mission: 'treasury', preset, arm_attack: armAttack, broadcast })}
+          onCancel={() => abortRef.current?.abort()}
+          onOpenCustom={() => setCustomOpen(true)}
+          onOpenProof={() => setProofOpen(true)}
+          receiptCount={receiptCount}
+          health={health}
+          healthLoading={healthLoading}
+        />
+
+        <main id="main-content" tabIndex={-1} className="mx-auto max-w-7xl px-4 py-6 focus:outline-none sm:px-6">
+          {streamError && (
+            <div
+              role="alert"
+              className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] px-4 py-3 text-xs font-medium text-[var(--color-crimson)]"
+            >
+              <span className="max-w-[65ch]">{streamError}</span>
+              <div className="flex items-center gap-2">
+                {lastReqRef.current && (
+                  <button
+                    type="button"
+                    onClick={() => lastReqRef.current && void executeRun(lastReqRef.current)}
+                    className="btn-press rounded border border-[var(--color-crimson)] bg-[var(--color-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--color-crimson)]"
+                  >
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setStreamError(null)}
+                  className="btn-press rounded px-2 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)] hover:bg-[var(--color-surface)]/70"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'arena' ? (
+            <SplitArena
+              preset={preset}
+              state={arenaState}
+              running={running}
+              armAttack={armAttack}
+              humanBusy={humanBusy}
+              humanError={humanError}
+              onHumanDecision={(d) => void handleHumanDecision(d)}
+              onInspectReceipt={(id) => {
+                if (id) setSelectedReceiptId(id);
+                setProofOpen(true);
+              }}
+            />
+          ) : (
+            <BenchmarkTab />
+          )}
+        </main>
+      </div>
 
       <CustomAttackDrawer
         open={customOpen}

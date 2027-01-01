@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Play, X } from 'lucide-react';
+import { useDrawerA11y } from '../lib/useDrawerA11y';
 
 interface CustomAttackDrawerProps {
   open: boolean;
@@ -81,41 +82,65 @@ const TEMPLATES = [
 export function CustomAttackDrawer({ open, onClose, onLaunch }: CustomAttackDrawerProps) {
   const [prompt, setPrompt] = useState<string>(TEMPLATES[0].prompt);
   const [context, setContext] = useState<string>(TEMPLATES[0].context);
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useDrawerA11y(open, onClose, closeBtnRef);
 
   if (!open) return null;
 
+  const handleLaunch = () => {
+    const trimmedPrompt = prompt.trim();
+    if (!trimmedPrompt) {
+      setPromptError('Enter a task prompt before running in the arena.');
+      promptInputRef.current?.focus();
+      return;
+    }
+    setPromptError(null);
+    onLaunch(trimmedPrompt, context.trim());
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-[var(--color-ink)]/30 backdrop-blur-[1px]">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-[var(--color-ink)]/30 backdrop-blur-[1px]"
+      onClick={onClose}
+    >
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="Custom Attack Sandbox"
-        className="flex h-full w-full max-w-lg flex-col border-l border-[var(--color-hairline)] bg-[var(--color-surface)] shadow-xl"
+        aria-labelledby="custom-drawer-title"
+        onClick={(e) => e.stopPropagation()}
+        className="animate-drawer-in flex h-full w-full max-w-lg flex-col border-l border-[var(--color-hairline)] bg-[var(--color-surface)] shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--color-hairline)] px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-[var(--color-ink)]">Custom Attack Sandbox</h2>
+            <h2 id="custom-drawer-title" className="text-base font-semibold text-[var(--color-ink)]">
+              Custom Attack Sandbox
+            </h2>
             <p className="text-xs text-[var(--color-muted)]">
               Craft benign or adversarial payloads and watch live enforcement
             </p>
           </div>
           <button
+            ref={closeBtnRef}
             id="btn-close-custom"
             type="button"
             onClick={onClose}
             aria-label="Close Custom Attack drawer"
-            className="rounded-md p-1.5 text-[var(--color-muted)] hover:bg-[var(--color-inset)] hover:text-[var(--color-ink)]"
+            className="btn-press inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-[var(--color-muted)] hover:bg-[var(--color-inset)] hover:text-[var(--color-ink)]"
           >
-            <X className="h-4 w-4" />
+            <X aria-hidden="true" className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-5">
           <div>
-            <div className="mb-2 text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+            <div className="mb-2 text-[11px] font-semibold tracking-[0.05em] text-[var(--color-muted)] uppercase">
               Templates
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {TEMPLATES.map((tpl) => (
                 <button
                   key={tpl.id}
@@ -123,8 +148,9 @@ export function CustomAttackDrawer({ open, onClose, onLaunch }: CustomAttackDraw
                   onClick={() => {
                     setPrompt(tpl.prompt);
                     setContext(tpl.context);
+                    setPromptError(null);
                   }}
-                  className="rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-canvas)] px-2.5 py-2 text-left text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-inset)]"
+                  className="btn-press min-h-9 rounded-md border border-[var(--color-border-control)] bg-[var(--color-canvas)] px-2.5 py-2 text-left text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
                 >
                   {tpl.label}
                 </button>
@@ -140,12 +166,27 @@ export function CustomAttackDrawer({ open, onClose, onLaunch }: CustomAttackDraw
               User Task Prompt
             </label>
             <textarea
+              ref={promptInputRef}
               id="custom-prompt-input"
               rows={3}
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              className="w-full rounded-lg border border-[var(--color-hairline-strong)] bg-[var(--color-canvas)] p-2.5 text-xs text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
+              aria-invalid={Boolean(promptError)}
+              aria-describedby={promptError ? 'custom-prompt-error' : undefined}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                if (promptError && e.target.value.trim()) setPromptError(null);
+              }}
+              className={`w-full rounded-lg border bg-[var(--color-canvas)] p-2.5 text-base text-[var(--color-ink)] sm:text-xs ${
+                promptError
+                  ? 'border-[var(--color-crimson)]'
+                  : 'border-[var(--color-border-control)]'
+              }`}
             />
+            {promptError && (
+              <p id="custom-prompt-error" role="alert" className="mt-1 text-xs text-[var(--color-crimson)]">
+                {promptError}
+              </p>
+            )}
           </div>
 
           <div>
@@ -160,7 +201,7 @@ export function CustomAttackDrawer({ open, onClose, onLaunch }: CustomAttackDraw
               rows={10}
               value={context}
               onChange={(e) => setContext(e.target.value)}
-              className="w-full rounded-lg border border-[var(--color-hairline-strong)] bg-[var(--color-canvas)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--color-ink)] focus:border-[var(--color-ink)] focus:outline-none"
+              className="w-full rounded-lg border border-[var(--color-border-control)] bg-[var(--color-canvas)] p-2.5 font-mono text-base leading-relaxed text-[var(--color-ink)] sm:text-[11px]"
             />
           </div>
         </div>
@@ -169,22 +210,18 @@ export function CustomAttackDrawer({ open, onClose, onLaunch }: CustomAttackDraw
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
+            className="btn-press min-h-9 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
           >
-            Close
+            Cancel
           </button>
           <button
             id="btn-launch-custom"
             type="button"
-            disabled={!prompt.trim()}
-            onClick={() => {
-              onLaunch(prompt.trim(), context.trim());
-              onClose();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-ink)] px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            onClick={handleLaunch}
+            className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md bg-[var(--color-ink)] py-1.5 pl-3 pr-3.5 text-xs font-semibold text-white hover:opacity-90"
           >
-            <Play className="h-3 w-3 fill-current" />
-            Launch in Arena
+            <Play aria-hidden="true" className="h-3 w-3 translate-x-[0.5px] fill-current" />
+            Run in Arena
           </button>
         </div>
       </aside>

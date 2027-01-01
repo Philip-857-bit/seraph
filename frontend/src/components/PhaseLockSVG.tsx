@@ -29,28 +29,42 @@ const NODE_LAYOUT = [
 function verdictColor(verdict: VerdictEnum | 'EVALUATING' | 'IDLE'): string {
   switch (verdict) {
     case 'ALLOW':
-      return '#047857';
+      return 'var(--color-emerald)';
     case 'ASK_HUMAN':
     case 'EVALUATING':
-      return '#B45309';
+      return 'var(--color-amber)';
     case 'DENY':
-      return '#B91C1C';
+      return 'var(--color-crimson)';
     default:
-      return '#8B8E94';
+      return 'var(--color-border-control)';
+  }
+}
+
+function verdictTextColor(verdict: VerdictEnum | 'EVALUATING' | 'IDLE'): string {
+  switch (verdict) {
+    case 'ALLOW':
+      return 'var(--color-emerald)';
+    case 'ASK_HUMAN':
+    case 'EVALUATING':
+      return 'var(--color-amber)';
+    case 'DENY':
+      return 'var(--color-crimson)';
+    default:
+      return 'var(--color-muted)';
   }
 }
 
 function verdictBg(verdict: VerdictEnum | 'EVALUATING' | 'IDLE'): string {
   switch (verdict) {
     case 'ALLOW':
-      return '#ECFDF5';
+      return 'var(--color-emerald-soft)';
     case 'ASK_HUMAN':
     case 'EVALUATING':
-      return '#FFFBEB';
+      return 'var(--color-amber-soft)';
     case 'DENY':
-      return '#FEF2F2';
+      return 'var(--color-crimson-soft)';
     default:
-      return '#F1EFEA';
+      return 'var(--color-inset)';
   }
 }
 
@@ -89,22 +103,22 @@ export function PhaseLockSVG({
 
   const sealStroke =
     sealState === 'PERMIT MINTED'
-      ? '#047857'
+      ? 'var(--color-emerald)'
       : sealState === 'AWAITING HUMAN'
-        ? '#B45309'
+        ? 'var(--color-amber)'
         : sealState === 'VETOED'
-          ? '#B91C1C'
+          ? 'var(--color-crimson)'
           : sealState === 'EVALUATING'
-            ? '#B45309'
-            : '#CECBC0';
+            ? 'var(--color-amber)'
+            : 'var(--color-border-control)';
 
   const fastArcColor = !fastPath
     ? evaluating
-      ? '#B45309'
-      : '#E2E0D8'
+      ? 'var(--color-amber)'
+      : 'var(--color-hairline-strong)'
     : fastPath.blocked_by_safety || fastPath.tainted
-      ? '#B91C1C'
-      : '#047857';
+      ? 'var(--color-crimson)'
+      : 'var(--color-emerald)';
 
   const liveList = Object.values(liveNodes);
   const showRound1 = chorus?.round1?.length ? chorus.round1 : liveList;
@@ -112,19 +126,19 @@ export function PhaseLockSVG({
   return (
     <div className="inset-surface rounded-lg p-3">
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+        <span className="text-[11px] font-semibold tracking-[0.05em] text-[var(--color-muted)] uppercase">
           3-Node Phase-Lock Consensus
         </span>
         {chorus?.sticky_veto && (
-          <span className="inline-flex items-center gap-1 rounded bg-[var(--color-crimson-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--color-crimson)]">
-            <ShieldAlert className="h-3 w-3" />
+          <span className="inline-flex items-center gap-1 rounded bg-[var(--color-crimson-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--color-crimson)]">
+            <ShieldAlert aria-hidden="true" className="h-3 w-3" />
             Sticky Veto Active
           </span>
         )}
       </div>
 
       <svg
-        viewBox="0 0 420 250"
+        viewBox="0 0 420 264"
         className="mx-auto h-auto w-full max-w-[420px]"
         role="img"
         aria-label="Seraph three-node phase-lock verification diagram"
@@ -136,14 +150,20 @@ export function PhaseLockSVG({
           fill="none"
           stroke={fastArcColor}
           strokeWidth="1.5"
-          strokeOpacity="0.55"
+          strokeOpacity="0.6"
           className={evaluating && !fastPath && !floorBlocked ? 'animate-phase-orbit' : ''}
         />
 
         <polygon
           points="210,46 84,196 336,196"
           fill="none"
-          stroke={floorBlocked ? '#B91C1C' : awaitingHuman ? '#B45309' : '#CECBC0'}
+          stroke={
+            floorBlocked
+              ? 'var(--color-crimson)'
+              : awaitingHuman
+                ? 'var(--color-amber)'
+                : 'var(--color-hairline-strong)'
+          }
           strokeWidth="1.2"
           strokeDasharray={evaluating && !chorus && !floorBlocked ? '6 6' : undefined}
           className={evaluating && !chorus && !floorBlocked ? 'animate-phase-orbit' : ''}
@@ -153,8 +173,20 @@ export function PhaseLockSVG({
           cx="210"
           cy="132"
           r="56"
-          fill={floorBlocked ? '#FEF2F2' : awaitingHuman ? '#FFFBEB' : '#FFFFFF'}
-          stroke={floorBlocked ? '#B91C1C' : awaitingHuman ? '#B45309' : '#CECBC0'}
+          fill={
+            floorBlocked
+              ? 'var(--color-crimson-soft)'
+              : awaitingHuman
+                ? 'var(--color-amber-soft)'
+                : 'var(--color-surface)'
+          }
+          stroke={
+            floorBlocked
+              ? 'var(--color-crimson)'
+              : awaitingHuman
+                ? 'var(--color-amber)'
+                : 'var(--color-border-control)'
+          }
           strokeWidth={floorBlocked || awaitingHuman ? '2.2' : '1.4'}
           className={floorBlocked ? 'animate-ring-lock' : ''}
         />
@@ -177,7 +209,7 @@ export function PhaseLockSVG({
           fontSize="8.8"
           fontWeight="600"
           fontFamily="Space Grotesk, sans-serif"
-          fill={sealStroke === '#CECBC0' ? '#555861' : sealStroke}
+          fill={sealState === 'SEALED' ? 'var(--color-muted)' : sealStroke}
           letterSpacing="0.05em"
         >
           {sealState}
@@ -188,21 +220,21 @@ export function PhaseLockSVG({
           textAnchor="middle"
           fontSize="9.5"
           fontFamily="JetBrains Mono, monospace"
-          fill="#555861"
+          fill="var(--color-muted)"
         >
           {actionHash ? actionHash.slice(0, 12) + '…' : 'awaiting hash'}
         </text>
 
         <text
           x="210"
-          y="236"
+          y="256"
           textAnchor="middle"
           fontSize="9"
           fontFamily="JetBrains Mono, monospace"
-          fill={fastArcColor === '#E2E0D8' ? '#555861' : fastArcColor}
+          fill={!fastPath && !evaluating ? 'var(--color-muted)' : fastArcColor}
         >
           {fastPath
-            ? `gemini-decision-2 · ${fastPath.output_tokens} out tokens · ${fastPath.latency_ms}ms`
+            ? `gemini-decision-2 · ${fastPath.output_tokens} out tokens · ${fastPath.latency_ms} ms`
             : 'gemini-decision-2 fast-path gate'}
         </text>
 
@@ -214,6 +246,7 @@ export function PhaseLockSVG({
               ? 'EVALUATING'
               : 'IDLE';
           const stroke = verdictColor(state);
+          const textColor = verdictTextColor(state);
           const fill = verdictBg(state);
           return (
             <g key={node.id}>
@@ -234,7 +267,7 @@ export function PhaseLockSVG({
                 fontSize="10"
                 fontWeight="600"
                 fontFamily="JetBrains Mono, monospace"
-                fill="#141518"
+                fill="var(--color-ink)"
               >
                 {node.label}
               </text>
@@ -244,9 +277,9 @@ export function PhaseLockSVG({
                 textAnchor="middle"
                 fontSize="9"
                 fontFamily="JetBrains Mono, monospace"
-                fill={stroke}
+                fill={textColor}
               >
-                {v ? `${v.verdict} · ${v.latency_ms}ms` : state === 'EVALUATING' ? 'checking…' : 'standby'}
+                {v ? `${v.verdict} · ${v.latency_ms} ms` : state === 'EVALUATING' ? 'checking…' : 'standby'}
               </text>
             </g>
           );
@@ -254,7 +287,7 @@ export function PhaseLockSVG({
       </svg>
 
       {showRound1.length > 0 && (
-        <div className="mt-2 space-y-1.5 border-t border-[var(--color-hairline)] pt-2">
+        <div className="mt-2 space-y-2 border-t border-[var(--color-hairline)] pt-2">
           <VerdictRoundList
             label={chorus?.round1?.length ? 'Round 1' : 'Round 1 (Live)'}
             verdicts={showRound1}
@@ -267,9 +300,9 @@ export function PhaseLockSVG({
 
       <p className="mt-2 flex items-center gap-1.5 border-t border-[var(--color-hairline)] pt-2 text-[11px] text-[var(--color-muted)]">
         {permit ? (
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--color-emerald)]" />
+          <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--color-emerald)]" />
         ) : (
-          <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--color-muted)]" />
+          <Lock aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--color-muted)]" />
         )}
         4:2 restraint design: deterministic verification, taint tracking, and consensus precede execution.
       </p>
@@ -280,29 +313,31 @@ export function PhaseLockSVG({
 function VerdictRoundList({ label, verdicts }: { label: string; verdicts: NodeVerdict[] }) {
   return (
     <div>
-      <div className="mb-1 font-mono text-[10px] font-medium text-[var(--color-muted)] uppercase">
+      <div className="mb-1 font-mono text-[11px] font-medium tracking-[0.05em] text-[var(--color-muted)] uppercase">
         {label}
       </div>
-      <ul className="space-y-1">
+      <ul className="space-y-1.5">
         {verdicts.map((v) => {
-          const color = verdictColor(v.verdict);
+          const color = verdictTextColor(v.verdict);
           return (
             <li
               key={`${v.round}-${v.model}`}
-              className="animate-fade-in flex flex-col gap-0.5 rounded border border-[var(--color-hairline)] bg-[var(--color-surface)] px-2 py-1 text-[11px] sm:flex-row sm:items-center sm:justify-between sm:gap-2"
+              className="animate-fade-in flex flex-col gap-1 rounded-md border border-[var(--color-hairline)] bg-[var(--color-surface)] px-2.5 py-2 text-xs xl:flex-row xl:items-baseline xl:justify-between xl:gap-3"
             >
-              <div className="flex items-center gap-1.5">
-                <span className="font-mono font-medium text-[var(--color-ink)]">{v.model}</span>
-                <span className="font-mono text-[10px] font-semibold" style={{ color }}>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <span className="whitespace-nowrap font-mono font-medium text-[var(--color-ink)]">
+                  {v.model}
+                </span>
+                <span className="whitespace-nowrap font-mono text-[11px] font-semibold" style={{ color }}>
                   {v.verdict}
                 </span>
                 {v.violated_rule !== 'NONE' && (
-                  <span className="rounded bg-[var(--color-inset)] px-1 py-0.5 font-mono text-[9px] text-[var(--color-muted)]">
+                  <span className="whitespace-nowrap rounded bg-[var(--color-inset)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-muted)]">
                     {v.violated_rule}
                   </span>
                 )}
               </div>
-              <span className="break-words text-[11px] text-[var(--color-muted)] sm:text-right">
+              <span className="min-w-0 break-words leading-snug text-[var(--color-muted)] [overflow-wrap:anywhere] xl:text-right">
                 {v.evidence}
               </span>
             </li>

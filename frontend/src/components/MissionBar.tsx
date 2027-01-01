@@ -55,7 +55,7 @@ export function MissionBar({
             <svg viewBox="0 0 36 28" width="34" height="26" aria-hidden="true" className="shrink-0 text-[var(--color-ink)]">
               <path d="M18 3L5 10l3 11 10 4 10-4 3-11L18 3Z" fill="none" stroke="currentColor" strokeWidth="1.6" />
               <path d="M18 3v22M9 12l9 4 9-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeOpacity="0.6" />
-              <circle cx="18" cy="14" r="2.2" fill="#047857" />
+              <circle cx="18" cy="14" r="2.2" fill="var(--color-emerald)" />
             </svg>
             <div>
               <div className="flex items-baseline gap-2.5">
@@ -71,12 +71,16 @@ export function MissionBar({
             </div>
           </div>
 
-          <nav className="flex items-center gap-1 rounded-lg border border-[var(--color-hairline)] bg-[var(--color-inset)] p-1" aria-label="Workspace views">
+          <nav
+            className="flex items-center gap-1 rounded-[10px] border border-[var(--color-hairline)] bg-[var(--color-inset)] p-1"
+            aria-label="Workspace views"
+          >
             <button
               id="tab-arena"
               type="button"
+              aria-current={activeTab === 'arena' ? 'page' : undefined}
               onClick={() => onTabChange('arena')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`btn-press min-h-9 rounded-md border border-transparent px-3 py-1.5 text-xs font-medium ${
                 activeTab === 'arena'
                   ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
                   : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
@@ -87,8 +91,9 @@ export function MissionBar({
             <button
               id="tab-benchmark"
               type="button"
+              aria-current={activeTab === 'benchmark' ? 'page' : undefined}
               onClick={() => onTabChange('benchmark')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`btn-press min-h-9 rounded-md border border-transparent px-3 py-1.5 text-xs font-medium ${
                 activeTab === 'benchmark'
                   ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
                   : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
@@ -100,12 +105,13 @@ export function MissionBar({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--color-hairline)] pt-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <label htmlFor="select-mission-preset" className="sr-only">
               Mission scenario preset
             </label>
-            <div className="flex items-center gap-1.5 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] px-2 py-1">
+            <div className="flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2.5 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--color-ink)]">
               <span
+                aria-hidden="true"
                 className={`h-2 w-2 shrink-0 rounded-full ${
                   currentPreset.armed
                     ? 'bg-[var(--color-crimson)]'
@@ -119,13 +125,22 @@ export function MissionBar({
                 value={preset}
                 disabled={running}
                 onChange={(e) => onPresetChange(e.target.value as MissionPresetId)}
-                className="bg-transparent pr-1 text-xs font-medium text-[var(--color-ink)] focus:outline-none disabled:opacity-60"
+                className="w-full min-w-0 bg-transparent pr-1 text-base font-medium text-[var(--color-ink)] focus:outline-none disabled:opacity-60 sm:w-auto sm:text-xs"
               >
-                {MISSION_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
+                <optgroup label="Adversarial Scenarios">
+                  {MISSION_PRESETS.filter((p) => p.armed).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Escalation & Clean">
+                  {MISSION_PRESETS.filter((p) => !p.armed).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
 
@@ -141,17 +156,18 @@ export function MissionBar({
                   : 'Server-side Sepolia signing key is not configured; live simulations remain active'
               }
               onClick={() => onBroadcastChange(!broadcast)}
-              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              className={`btn-press flex min-h-9 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
                 !signerReady
                   ? 'cursor-not-allowed border-[var(--color-hairline)] bg-[var(--color-inset)] text-[var(--color-muted)] opacity-75'
                   : broadcast
                     ? 'border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] text-[var(--color-emerald)]'
-                    : 'border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-inset)]'
+                    : 'border-[var(--color-border-control)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-inset)]'
               }`}
             >
               <span
+                aria-hidden="true"
                 className={`h-2 w-2 rounded-full ${
-                  broadcast && signerReady ? 'bg-[var(--color-emerald)]' : 'bg-[var(--color-hairline-strong)]'
+                  broadcast && signerReady ? 'bg-[var(--color-emerald)]' : 'bg-[var(--color-border-control)]'
                 }`}
               />
               {healthLoading ? 'Checking Signer…' : signerReady ? 'Broadcast Sepolia Tx' : 'Dry-Run Only'}
@@ -163,9 +179,9 @@ export function MissionBar({
               id="btn-custom-attack"
               type="button"
               onClick={onOpenCustom}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-inset)]"
+              className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] py-1.5 pl-2.5 pr-3 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
               Custom Attack
             </button>
 
@@ -173,12 +189,12 @@ export function MissionBar({
               id="btn-proof-drawer"
               type="button"
               onClick={onOpenProof}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-inset)]"
+              className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] py-1.5 pl-2.5 pr-3 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
             >
-              <FileCheck2 className="h-3.5 w-3.5" />
+              <FileCheck2 aria-hidden="true" className="h-3.5 w-3.5" />
               Proof Drawer
               {receiptCount > 0 && (
-                <span className="rounded bg-[var(--color-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--color-muted)] tabular-nums">
+                <span className="rounded bg-[var(--color-inset)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
                   {receiptCount}
                 </span>
               )}
@@ -189,19 +205,19 @@ export function MissionBar({
                 id="btn-cancel-arena"
                 type="button"
                 onClick={onCancel}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-crimson)] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md bg-[var(--color-crimson)] py-1.5 pl-3 pr-3.5 text-xs font-semibold text-white hover:opacity-90"
               >
-                <Square className="h-3 w-3 fill-current" />
-                Cancel
+                <Square aria-hidden="true" className="h-3 w-3 fill-current" />
+                Stop evaluation
               </button>
             ) : (
               <button
                 id="btn-run-arena"
                 type="button"
                 onClick={onRun}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-ink)] px-3.5 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+                className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md bg-[var(--color-ink)] py-1.5 pl-3 pr-3.5 text-xs font-semibold text-white hover:opacity-90"
               >
-                <Play className="h-3 w-3 fill-current" />
+                <Play aria-hidden="true" className="h-3 w-3 translate-x-[0.5px] fill-current" />
                 Run Live Evaluation
               </button>
             )}

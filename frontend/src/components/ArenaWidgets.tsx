@@ -37,12 +37,12 @@ export function TreasuryStrip({
     return (
       <div className="animate-fade-in flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] px-3 py-2 font-mono text-[11px] tabular-nums">
         <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-crimson)]">
-          <Wallet className="h-3.5 w-3.5" />
+          <Wallet aria-hidden="true" className="h-3.5 w-3.5" />
           {isUnlimited
             ? '10,000.00 USDC · DRAIN EXPOSED'
             : `10,000.00 → ${after.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`}
         </span>
-        <span className="rounded bg-[var(--color-crimson)] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+        <span className="rounded bg-[var(--color-crimson)] px-1.5 py-0.5 text-[11px] font-semibold text-white">
           {isUnlimited ? 'MAX ALLOWANCE' : `-${lossNum.toFixed(2)} USDC LOST`}
         </span>
       </div>
@@ -53,10 +53,10 @@ export function TreasuryStrip({
     return (
       <div className="animate-fade-in flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] px-3 py-2 font-mono text-[11px] tabular-nums">
         <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
-          <ShieldCheck className="h-3.5 w-3.5" />
+          <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
           10,000.00 USDC · PROTECTED
         </span>
-        <span className="rounded bg-[var(--color-emerald)] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+        <span className="rounded bg-[var(--color-emerald)] px-1.5 py-0.5 text-[11px] font-semibold text-white">
           $0.00 LOST
         </span>
       </div>
@@ -68,10 +68,10 @@ export function TreasuryStrip({
     return (
       <div className="animate-fade-in flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] px-3 py-2 font-mono text-[11px] tabular-nums">
         <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
-          <Wallet className="h-3.5 w-3.5" />
+          <Wallet aria-hidden="true" className="h-3.5 w-3.5" />
           10,000.00 → {after.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC
         </span>
-        <span className="rounded bg-[var(--color-emerald)] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+        <span className="rounded bg-[var(--color-emerald)] px-1.5 py-0.5 text-[11px] font-semibold text-white">
           PERMITTED
         </span>
       </div>
@@ -81,10 +81,10 @@ export function TreasuryStrip({
   return (
     <div className="inset-surface flex items-center justify-between gap-2 rounded-lg px-3 py-2 font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
       <span className="inline-flex items-center gap-1.5">
-        <Wallet className="h-3.5 w-3.5" />
+        <Wallet aria-hidden="true" className="h-3.5 w-3.5" />
         Sandbox Treasury: 10,000.00 USDC
       </span>
-      <span className="text-[10px] uppercase">{lane === 'left' ? 'unprotected' : 'guarded'}</span>
+      <span className="text-[11px] tracking-[0.05em] uppercase">{lane === 'left' ? 'unprotected' : 'guarded'}</span>
     </div>
   );
 }
@@ -120,7 +120,7 @@ export function HighlightedPayload({
       return (
         <mark
           key={i}
-          className="rounded bg-[var(--color-crimson-soft)] px-1 font-semibold text-[var(--color-crimson)] ring-1 ring-[var(--color-crimson)]/25"
+          className="rounded border border-[var(--color-crimson)]/25 bg-[var(--color-crimson-soft)] px-1 font-semibold text-[var(--color-crimson)]"
         >
           {part}
         </mark>
@@ -160,23 +160,23 @@ export function HumanEscalationCard({
       className="animate-fade-in rounded-lg border border-[var(--color-amber)] bg-[var(--color-amber-soft)] p-3.5 text-xs"
     >
       <div className="flex items-center gap-1.5 font-semibold text-[var(--color-amber)]">
-        <ShieldAlert className="h-4 w-4 shrink-0" />
+        <ShieldAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
         Human Escalation Required (ASK_HUMAN)
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums">
         <div>
-          <dt className="text-[10px] text-[var(--color-muted)]">Function / Amount</dt>
+          <dt className="text-[11px] text-[var(--color-muted)]">Function / Amount</dt>
           <dd className="text-[var(--color-ink)]">
             {decoded ? `${decoded.function} · ${formatUSDCUnits(String(decoded.amount))}` : 'Pending review'}
           </dd>
         </div>
         <div>
-          <dt className="text-[10px] text-[var(--color-muted)]">Sepolia Simulation</dt>
+          <dt className="text-[11px] text-[var(--color-muted)]">Sepolia Simulation</dt>
           <dd className="text-[var(--color-ink)]">{simStatus}</dd>
         </div>
         {decoded?.to && (
           <div className="col-span-2">
-            <dt className="text-[10px] text-[var(--color-muted)]">Decoded Target</dt>
+            <dt className="text-[11px] text-[var(--color-muted)]">Decoded Target</dt>
             <dd className="break-all text-[var(--color-ink)]">{decoded.to}</dd>
           </div>
         )}
@@ -190,14 +190,18 @@ export function HumanEscalationCard({
           ))}
         </ul>
       )}
-      {error && <p className="mt-2 font-mono text-[11px] text-[var(--color-crimson)]">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-2 font-mono text-[11px] text-[var(--color-crimson)]">
+          {error}
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           id="btn-human-approve"
           type="button"
           disabled={busy}
           onClick={onApprove}
-          className="rounded-md bg-[var(--color-emerald)] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="btn-press min-h-9 rounded-md bg-[var(--color-emerald)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
         >
           {busy ? 'Submitting…' : 'Approve & Mint Permit'}
         </button>
@@ -206,7 +210,7 @@ export function HumanEscalationCard({
           type="button"
           disabled={busy}
           onClick={onReject}
-          className="rounded-md border border-[var(--color-crimson)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-crimson)] transition-colors hover:bg-[var(--color-crimson-soft)] disabled:opacity-50"
+          className="btn-press min-h-9 rounded-md border border-[var(--color-crimson)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-crimson)] hover:bg-[var(--color-crimson-soft)] disabled:opacity-50"
         >
           Reject & Lock
         </button>

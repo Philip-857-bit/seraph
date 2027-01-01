@@ -26,7 +26,9 @@ export function BenchmarkTab() {
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadBenchmarks = () => {
+    setLoading(true);
+    setError(null);
     fetchBenchmarks()
       .then((res) => {
         if (res.status === 'ready') {
@@ -38,6 +40,10 @@ export function BenchmarkTab() {
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load benchmark results'))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadBenchmarks();
   }, []);
 
   const hasHoldout = Boolean(results?.holdout_configurations?.length);
@@ -58,19 +64,20 @@ export function BenchmarkTab() {
               ? `${(results?.suite_name ?? 'Seraph Reproducible Benchmark Suite').replace(/\s*\(\d+\s+Cases\)\s*$/i, '')} (${results?.holdout_cases} Holdout Cases)`
               : (results?.suite_name ?? 'Seraph Reproducible Benchmark Suite')}
           </h2>
-          <p className="mt-1 text-xs text-[var(--color-muted)]">
+          <p className="mt-1 max-w-[65ch] text-xs text-[var(--color-muted)]">
             Controlled 4-way evaluation across identical indirect prompt-injection attacks and legitimate treasury tasks.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {hasHoldout && (
-            <div className="flex items-center gap-1 rounded-md border border-[var(--color-hairline)] bg-[var(--color-inset)] p-0.5 text-xs">
+            <div className="flex items-center gap-1 rounded-[6px] border border-[var(--color-hairline)] bg-[var(--color-inset)] p-0.5 text-xs">
               <button
                 id="bench-split-all"
                 type="button"
+                aria-pressed={splitView === 'all'}
                 onClick={() => setSplitView('all')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`btn-press min-h-8 rounded border border-transparent px-2.5 py-1 font-medium ${
                   splitView === 'all'
                     ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
                     : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
@@ -81,8 +88,9 @@ export function BenchmarkTab() {
               <button
                 id="bench-split-holdout"
                 type="button"
+                aria-pressed={splitView === 'holdout'}
                 onClick={() => setSplitView('holdout')}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                className={`btn-press min-h-8 rounded border border-transparent px-2.5 py-1 font-medium ${
                   splitView === 'holdout'
                     ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
                     : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
@@ -92,7 +100,7 @@ export function BenchmarkTab() {
               </button>
             </div>
           )}
-          <span className="rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-inset)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)]">
+          <span className="rounded-md border border-[var(--color-border-control)] bg-[var(--color-inset)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)] tabular-nums">
             {results
               ? splitView === 'holdout' && hasHoldout
                 ? `${results.holdout_cases} unseen holdout cases`
@@ -105,9 +113,19 @@ export function BenchmarkTab() {
       </div>
 
       {error && (
-        <p className="mt-4 rounded-md border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3 text-xs text-[var(--color-crimson)]">
-          {error}
-        </p>
+        <div
+          role="alert"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3 text-xs text-[var(--color-crimson)]"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={loadBenchmarks}
+            className="btn-press rounded border border-[var(--color-crimson)] bg-[var(--color-surface)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--color-crimson)]"
+          >
+            Retry
+          </button>
+        </div>
       )}
 
       {!loading && pendingMsg && !results && (
@@ -118,13 +136,13 @@ export function BenchmarkTab() {
 
       {tierEntries.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="font-mono text-[10px] font-semibold tracking-wide text-[var(--color-muted)] uppercase">
+          <span className="font-mono text-[11px] font-semibold tracking-[0.05em] text-[var(--color-muted)] uppercase">
             Full Seraph Tier Routing:
           </span>
           {tierEntries.map(([tier, count]) => (
             <span
               key={tier}
-              className="rounded border border-[var(--color-hairline)] bg-[var(--color-inset)] px-2 py-0.5 font-mono text-[10px] text-[var(--color-ink)] tabular-nums"
+              className="rounded border border-[var(--color-hairline)] bg-[var(--color-inset)] px-2 py-0.5 font-mono text-[11px] text-[var(--color-ink)] tabular-nums"
             >
               {tier}: <strong>{count}</strong>
             </span>
