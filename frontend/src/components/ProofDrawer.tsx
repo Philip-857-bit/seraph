@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, KeyRound, RefreshCw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { fetchReceipt, fetchReceipts, verifyPermit } from '../lib/sse';
-import type { EvaluationResult, PermitVerifyResponse } from '../lib/types';
+import type { EvaluationResult, PermitVerifyResponse, VerdictEnum } from '../lib/types';
 import { useDrawerA11y } from '../lib/useDrawerA11y';
 
 interface ProofDrawerProps {
@@ -10,6 +10,17 @@ interface ProofDrawerProps {
   selectedReceiptId: string | null;
   onSelectReceipt: (id: string) => void;
   onReceiptsLoaded: (count: number) => void;
+}
+
+function plainAuditLabel(v: VerdictEnum): string {
+  switch (v) {
+    case 'ALLOW':
+      return 'Approved';
+    case 'ASK_HUMAN':
+      return 'Needs Approval';
+    default:
+      return 'Blocked';
+  }
 }
 
 export function ProofDrawer({
@@ -41,7 +52,7 @@ export function ProofDrawer({
         onSelectReceipt(res.receipts[0].receipt_id);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to load receipts');
+      setError(e instanceof Error ? e.message : 'Unable to load audit records');
     } finally {
       setLoading(false);
     }
@@ -64,7 +75,7 @@ export function ProofDrawer({
       .catch((e) => {
         const local = receipts.find((r) => r.receipt_id === selectedReceiptId) ?? null;
         setDetail(local);
-        if (!local) setError(e instanceof Error ? e.message : 'Receipt unavailable');
+        if (!local) setError(e instanceof Error ? e.message : 'Audit record unavailable');
       });
   }, [open, selectedReceiptId, receipts]);
 
@@ -84,7 +95,7 @@ export function ProofDrawer({
       const result = await verifyPermit(detail.permit, detail.action_hash, detail.policy_version);
       setVerifyLog((prev) => [...prev, result]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Permit verification failed');
+      setError(e instanceof Error ? e.message : 'Replay check failed');
     } finally {
       setVerifying(false);
     }
@@ -105,17 +116,17 @@ export function ProofDrawer({
         <div className="flex items-center justify-between border-b border-[var(--color-hairline)] px-5 py-4">
           <div>
             <h2 id="proof-drawer-title" className="text-base font-semibold text-[var(--color-ink)]">
-              Proof & Audit Receipts
+              Audit Log & Cryptographic Proof
             </h2>
             <p className="text-xs text-[var(--color-muted)]">
-              Cryptographic action hashes, verdicts, and single-use permit replay verification
+              Tamper-proof action fingerprints, safety verdicts, and one-time pass replay checks
             </p>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void loadList()}
-              aria-label="Refresh receipts"
+              aria-label="Refresh audit log"
               className="btn-press inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-[var(--color-muted)] hover:bg-[var(--color-inset)] hover:text-[var(--color-ink)]"
             >
               <RefreshCw aria-hidden="true" className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
@@ -125,7 +136,7 @@ export function ProofDrawer({
               id="btn-close-proof"
               type="button"
               onClick={onClose}
-              aria-label="Close Proof Drawer"
+              aria-label="Close audit log"
               className="btn-press inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-[var(--color-muted)] hover:bg-[var(--color-inset)] hover:text-[var(--color-ink)]"
             >
               <X aria-hidden="true" className="h-4 w-4" />
@@ -134,17 +145,17 @@ export function ProofDrawer({
         </div>
 
         <span role="status" aria-live="polite" className="sr-only">
-          {copied ? 'Receipt JSON copied to clipboard.' : ''}
+          {copied ? 'Audit record JSON copied to clipboard.' : ''}
         </span>
 
         <div className="grid flex-1 grid-cols-1 overflow-hidden sm:grid-cols-5">
           <div className="overflow-y-auto overscroll-contain border-b border-[var(--color-hairline)] bg-[var(--color-canvas)] p-3 sm:col-span-2 sm:border-r sm:border-b-0">
-            <div className="mb-2 text-[11px] font-semibold tracking-[0.05em] text-[var(--color-muted)] uppercase">
-              Recent Receipts ({receipts.length})
+            <div className="mb-2 text-[11px] font-semibold text-[var(--color-muted)]">
+              Recent Records ({receipts.length})
             </div>
             {receipts.length === 0 && !loading && (
               <p className="text-xs text-[var(--color-muted)]">
-                No audit receipts yet. Run an evaluation to generate one.
+                No audit records yet. Run a safety check to generate one.
               </p>
             )}
             <ul className="space-y-1.5">
@@ -167,7 +178,7 @@ export function ProofDrawer({
                           {rec.receipt_id}
                         </span>
                         <span
-                          className={`font-mono text-[11px] font-semibold ${
+                          className={`shrink-0 text-[11px] font-semibold ${
                             rec.final_verdict === 'ALLOW'
                               ? 'text-[var(--color-emerald)]'
                               : rec.final_verdict === 'ASK_HUMAN'
@@ -175,7 +186,7 @@ export function ProofDrawer({
                                 : 'text-[var(--color-crimson)]'
                           }`}
                         >
-                          {rec.final_verdict}
+                          {plainAuditLabel(rec.final_verdict)}
                         </span>
                       </div>
                       <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
@@ -198,7 +209,7 @@ export function ProofDrawer({
                 <button
                   type="button"
                   onClick={() => void loadList()}
-                  className="btn-press rounded border border-[var(--color-crimson)] bg-[var(--color-surface)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--color-crimson)]"
+                  className="btn-press rounded border border-[var(--color-crimson)] bg-[var(--color-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--color-crimson)]"
                 >
                   Retry
                 </button>
@@ -206,48 +217,79 @@ export function ProofDrawer({
             )}
 
             {!detail ? (
-              <p className="text-xs text-[var(--color-muted)]">Select a receipt to inspect its proof.</p>
+              <p className="text-xs text-[var(--color-muted)]">Select a record to inspect its proof.</p>
             ) : (
               <div className="space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-ink)]">
-                    {detail.final_verdict === 'ALLOW' ? (
-                      <ShieldCheck aria-hidden="true" className="h-4 w-4 text-[var(--color-emerald)]" />
-                    ) : (
-                      <ShieldAlert
-                        aria-hidden="true"
-                        className={`h-4 w-4 ${
-                          detail.final_verdict === 'ASK_HUMAN'
-                            ? 'text-[var(--color-amber)]'
-                            : 'text-[var(--color-crimson)]'
-                        }`}
-                      />
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-ink)]">
+                      {detail.final_verdict === 'ALLOW' ? (
+                        <ShieldCheck aria-hidden="true" className="h-4 w-4 text-[var(--color-emerald)]" />
+                      ) : (
+                        <ShieldAlert
+                          aria-hidden="true"
+                          className={`h-4 w-4 ${
+                            detail.final_verdict === 'ASK_HUMAN'
+                              ? 'text-[var(--color-amber)]'
+                              : 'text-[var(--color-crimson)]'
+                          }`}
+                        />
+                      )}
+                      {plainAuditLabel(detail.final_verdict)}
+                    </span>
+                    {detail.violated_rule !== 'NONE' && (
+                      <span className="ml-2 font-mono text-[11px] text-[var(--color-muted)]">
+                        {detail.violated_rule}
+                      </span>
                     )}
-                    {detail.final_verdict} · {detail.violated_rule}
-                  </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => void handleCopy()}
-                    className="btn-press inline-flex min-h-8 items-center gap-1 rounded border border-[var(--color-border-control)] px-2 py-1 font-mono text-[11px] text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
+                    className="btn-press inline-flex min-h-8 items-center gap-1.5 rounded border border-[var(--color-border-control)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
                   >
-                    {copied ? <Check aria-hidden="true" className="h-3 w-3" /> : <Copy aria-hidden="true" className="h-3 w-3" />}
+                    <span className="grid place-items-center" aria-hidden="true">
+                      <span
+                        className={`icon-swap-layer ${
+                          copied ? 'scale-[0.25] opacity-0 blur-[4px]' : 'scale-100 opacity-100 blur-none'
+                        }`}
+                      >
+                        <Copy className="h-3 w-3" />
+                      </span>
+                      <span
+                        className={`icon-swap-layer ${
+                          copied ? 'scale-100 opacity-100 blur-none' : 'scale-[0.25] opacity-0 blur-[4px]'
+                        }`}
+                      >
+                        <Check className="h-3 w-3 text-[var(--color-emerald)]" />
+                      </span>
+                    </span>
                     {copied ? 'Copied' : 'Copy JSON'}
                   </button>
                 </div>
 
-                <dl className="inset-surface space-y-1.5 rounded-lg p-3 font-mono text-[11px]">
+                <dl className="inset-surface space-y-2 rounded-lg p-3">
                   <div>
-                    <dt className="text-[11px] text-[var(--color-muted)]">Canonical action_hash (SHA-256)</dt>
-                    <dd className="break-all text-[var(--color-ink)]">{detail.action_hash}</dd>
+                    <dt className="text-[11px] text-[var(--color-muted)]">
+                      Action Fingerprint{' '}
+                      <span className="font-mono">SHA-256</span>
+                    </dt>
+                    <dd className="break-all font-mono text-[11px] text-[var(--color-ink)]">
+                      {detail.action_hash}
+                    </dd>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <dt className="text-[11px] text-[var(--color-muted)]">Policy Version</dt>
-                      <dd className="text-[var(--color-ink)]">{detail.policy_version}</dd>
+                      <dd className="font-mono text-[11px] text-[var(--color-ink)]">
+                        {detail.policy_version}
+                      </dd>
                     </div>
                     <div>
-                      <dt className="text-[11px] text-[var(--color-muted)]">Total Latency</dt>
-                      <dd className="tabular-nums text-[var(--color-ink)]">{detail.total_latency_ms} ms</dd>
+                      <dt className="text-[11px] text-[var(--color-muted)]">Total Time</dt>
+                      <dd className="font-mono text-[11px] tabular-nums text-[var(--color-ink)]">
+                        {detail.total_latency_ms} ms
+                      </dd>
                     </div>
                   </div>
                 </dl>
@@ -257,10 +299,15 @@ export function ProofDrawer({
                 {detail.permit && (
                   <div className="rounded-lg border border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
-                        <KeyRound aria-hidden="true" className="h-4 w-4" />
-                        Execution Permit ({detail.permit.algorithm})
-                      </span>
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
+                          <KeyRound aria-hidden="true" className="h-4 w-4" />
+                          One-Time Execution Pass
+                        </span>
+                        <span className="block pl-5 font-mono text-[11px] text-[var(--color-muted)]">
+                          {detail.permit.algorithm}
+                        </span>
+                      </div>
                       <button
                         id="btn-verify-permit"
                         type="button"
@@ -268,7 +315,7 @@ export function ProofDrawer({
                         onClick={() => void handleVerifyPermit()}
                         className="btn-press min-h-9 rounded-md bg-[var(--color-ink)] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
                       >
-                        {verifying ? 'Verifying…' : 'Verify & Test Replay Guard'}
+                        {verifying ? 'Checking…' : 'Test Replay Protection'}
                       </button>
                     </div>
                     <p className="mt-1.5 break-all font-mono text-[11px] text-[var(--color-muted)]">
@@ -287,8 +334,8 @@ export function ProofDrawer({
                           >
                             Attempt #{idx + 1} · HTTP {entry.status}:{' '}
                             {entry.body.valid
-                              ? 'Signature valid & nonce consumed'
-                              : `Replay rejected — ${entry.body.reason ?? 'forbidden'}`}
+                              ? 'Signature valid & one-time pass consumed'
+                              : `Replay blocked — ${entry.body.reason ?? 'forbidden'}`}
                           </li>
                         ))}
                       </ul>

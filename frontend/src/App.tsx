@@ -181,11 +181,11 @@ export function App() {
   const armAttack = MISSION_PRESETS.find((p) => p.id === preset)?.armed ?? true;
   const drawerOpen = customOpen || proofOpen;
   const liveStatus = running
-    ? 'Running live evaluation…'
+    ? 'Running safety check…'
     : arenaState.permit
-      ? 'Single-use permit minted.'
+      ? 'One-time pass approved.'
       : arenaState.blockedVerdict === 'ASK_HUMAN' && arenaState.humanDecision !== 'rejected'
-        ? 'Human review required.'
+        ? 'Needs your approval.'
         : arenaState.blockedReason
           ? 'Action blocked by Seraph.'
           : '';
@@ -306,7 +306,7 @@ export function App() {
           healthLoading={healthLoading}
         />
 
-        <main id="main-content" tabIndex={-1} className="mx-auto max-w-7xl px-4 py-6 focus:outline-none sm:px-6">
+        <main id="main-content" tabIndex={-1} className="safe-px mx-auto max-w-7xl py-6 focus:outline-none">
           {streamError && (
             <div
               role="alert"

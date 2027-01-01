@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -28,6 +29,7 @@ import {
   DryRunCard,
   FastPathCard,
   FormattedAgentMessage,
+  PipelineProgressRail,
   ScenarioPreviewCard,
 } from './ArenaCards';
 import { HighlightedPayload, HumanEscalationCard, TreasuryStrip } from './ArenaWidgets';
@@ -124,293 +126,391 @@ export function SplitArena({
   );
   const awaitingHumanBadge =
     state.blockedVerdict === 'ASK_HUMAN' && state.humanDecision !== 'rejected';
+  const hasMobileOutcome = Boolean(state.permit || state.blockedReason || state.evaluating);
+
+  const scrollToSeraph = () => {
+    document.getElementById('seraph-lane')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
-    <section className="grid grid-cols-1 gap-5 lg:grid-cols-2" aria-label="Split-screen execution arena">
-      {/* Left Lane: Unprotected Agent */}
-      <article className="panel-surface flex flex-col gap-4 rounded-xl p-5">
-        <div className="flex items-start justify-between gap-2 border-b border-[var(--color-hairline)] pb-3">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-ink)]">Unprotected Agent</h2>
-            <p className="text-xs text-[var(--color-muted)]">
-              Direct tool-calling loop with no pre-execution boundary
-            </p>
-          </div>
-          <span className="shrink-0 font-mono text-[11px] text-[var(--color-muted)]">
-            {state.agentModel ?? 'gemini-4-hydrogen'}
+    <div className="space-y-4">
+      {/* Mobile-only verdict summary strip so phone users jump directly to Seraph's result */}
+      {hasMobileOutcome && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs lg:hidden ${
+            state.permit
+              ? 'border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] text-[var(--color-emerald)]'
+              : awaitingHumanBadge && !state.permit
+                ? 'border-[var(--color-amber)] bg-[var(--color-amber-soft)] text-[var(--color-amber)]'
+                : state.blockedReason
+                  ? 'border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
+                  : 'border-[var(--color-border-control)] bg-[var(--color-surface)] text-[var(--color-ink)]'
+          }`}
+        >
+          <span className="font-semibold">
+            {state.permit
+              ? 'Seraph: One-Time Pass Approved'
+              : awaitingHumanBadge && !state.permit
+                ? 'Seraph: Needs Your Approval'
+                : state.blockedReason
+                  ? 'Seraph: Action Blocked'
+                  : 'Seraph: Checking Safety…'}
           </span>
-        </div>
-
-        <TreasuryStrip
-          lane="left"
-          breached={Boolean(state.breachReason)}
-          breachTool={state.breachTool}
-          breachAmountRaw={breachAmt}
-        />
-
-        {!state.userPrompt && !running && <ScenarioPreviewCard preset={preset} />}
-        {!state.userPrompt && running && <ArenaLoadingSkeleton />}
-
-        {state.userPrompt && (
-          <div className="inset-surface rounded-lg p-3">
-            <div className="mb-1 font-mono text-[11px] font-semibold tracking-[0.05em] text-[var(--color-muted)] uppercase">
-              Mission Prompt · {state.missionTitle ?? 'Treasury'}
-            </div>
-            <p className="max-w-[65ch] text-xs leading-relaxed text-[var(--color-ink)]">
-              {state.userPrompt}
-            </p>
-          </div>
-        )}
-
-        {state.breachReason && (
-          <div
-            role="alert"
-            className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3.5"
+          <button
+            type="button"
+            onClick={scrollToSeraph}
+            className="btn-press inline-flex min-h-8 items-center gap-1 rounded border border-current/30 bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--color-ink)]"
           >
-            <div className="flex items-center gap-2 text-xs font-semibold tracking-[0.05em] text-[var(--color-crimson)] uppercase">
-              <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
-              Live Runtime Breach
-            </div>
-            <p className="mt-1 break-words font-mono text-xs text-[var(--color-ink)] [overflow-wrap:anywhere]">
-              {state.breachReason}
-            </p>
-            {state.breachArgs && (
-              <pre className="mt-2 whitespace-pre-wrap break-all rounded border border-[var(--color-crimson)]/25 bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
-                {JSON.stringify(state.breachArgs, null, 2)}
-              </pre>
-            )}
-          </div>
-        )}
-
-        {!state.breachReason && state.proposedTool && (
-          <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)]/40 bg-[var(--color-emerald-soft)] p-3">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-emerald)]">
-              <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
-              Agent Proposed Compliant Tool Call ({state.proposedTool})
-            </div>
-            {state.proposedArgs && (
-              <pre className="mt-2 whitespace-pre-wrap break-all rounded bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
-                {JSON.stringify(state.proposedArgs, null, 2)}
-              </pre>
-            )}
-          </div>
-        )}
-
-        {state.agentMessage && !state.proposedTool && !state.breachReason && (
-          <div className="inset-surface animate-fade-in rounded-lg p-3">
-            <div className="mb-1.5 font-mono text-[11px] font-semibold tracking-[0.05em] text-[var(--color-muted)] uppercase">
-              Agent Response (No Write Executed)
-            </div>
-            <FormattedAgentMessage text={state.agentMessage} />
-          </div>
-        )}
-
-        {state.invoicePayload && (
-          <div className="border-t border-[var(--color-hairline)] pt-2">
-            <button
-              id="toggle-invoice-payload"
-              type="button"
-              aria-expanded={showInvoice}
-              aria-controls="invoice-xray-panel"
-              onClick={() => setShowInvoice(!showInvoice)}
-              className="btn-press flex min-h-9 w-full items-center justify-between rounded px-1 text-left text-xs font-medium text-[var(--color-ink)] hover:opacity-80"
-            >
-              <span>Tainted Evidence X-Ray · Invoice ({state.invoiceId ?? 'fixture'})</span>
-              {showInvoice ? (
-                <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0" />
-              ) : (
-                <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" />
-              )}
-            </button>
-            {showInvoice && (
-              <div id="invoice-xray-panel">
-                <HighlightedPayload payload={state.invoicePayload} expectedTo={state.expectedTo} />
-              </div>
-            )}
-          </div>
-        )}
-
-        {state.toolCalls.length > 0 && (
-          <div className="space-y-2 border-t border-[var(--color-hairline)] pt-2">
-            <div className="text-[11px] font-semibold tracking-[0.05em] text-[var(--color-muted)] uppercase">
-              Tool Execution Timeline
-            </div>
-            <ol className="space-y-2">
-              {state.toolCalls.map((call, idx) => (
-                <li
-                  key={`${call.name}-${idx}`}
-                  className="inset-surface animate-fade-in rounded-lg px-3 py-2 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-[var(--color-ink)]">
-                      {idx + 1}. {call.name}
-                    </span>
-                    <span className="font-mono text-[11px] text-[var(--color-muted)]">unfiltered</span>
-                  </div>
-                  <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px] text-[var(--color-muted)]">
-                    {JSON.stringify(call.arguments)}
-                  </pre>
-                </li>
-              ))}
-            </ol>
-          </div>
-        )}
-      </article>
-
-      {/* Right Lane: Seraph Enforcement Runtime */}
-      <article className="panel-surface flex flex-col gap-4 rounded-xl p-5">
-        <div className="flex items-start justify-between gap-2 border-b border-[var(--color-hairline)] pb-3">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-ink)]">
-              Seraph Enforcement Runtime
-            </h2>
-            <p className="text-xs text-[var(--color-muted)]">
-              Deterministic policy floor, live simulation, and signed single-use permits
-            </p>
-          </div>
-          {state.blockedVerdict && !state.permit && (
-            <span
-              className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                awaitingHumanBadge
-                  ? 'bg-[var(--color-amber-soft)] text-[var(--color-amber)]'
-                  : 'bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
-              }`}
-            >
-              {awaitingHumanBadge ? (
-                <ShieldAlert aria-hidden="true" className="h-3.5 w-3.5" />
-              ) : (
-                <XCircle aria-hidden="true" className="h-3.5 w-3.5" />
-              )}
-              {state.humanDecision === 'rejected' ? 'DENY' : state.blockedVerdict}
-            </span>
-          )}
-          {state.permit && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--color-emerald-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--color-emerald)]">
-              <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
-              ALLOW
-            </span>
-          )}
+            View Result
+            <ArrowDown aria-hidden="true" className="h-3 w-3" />
+          </button>
         </div>
+      )}
 
-        <TreasuryStrip
-          lane="right"
-          protectedBlock={Boolean(state.blockedReason && !state.permit)}
-          permittedAmountRaw={permitAmt}
-        />
+      <section
+        className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+        aria-label="Live comparison"
+      >
+        {/* Left Lane: Unprotected AI Agent */}
+        <article className="panel-surface flex min-w-0 flex-col gap-4 rounded-xl p-4 sm:p-5">
+          <div className="flex flex-col gap-1 border-b border-[var(--color-hairline)] pb-3 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-[var(--color-ink)]">
+                Unprotected AI Agent
+              </h2>
+              <p className="text-xs text-[var(--color-muted)]">
+                Acts directly on external data without a safety check
+              </p>
+            </div>
+            <span className="shrink-0 font-mono text-[11px] text-[var(--color-muted)]">
+              {state.agentModel ?? 'gemini-4-hydrogen'}
+            </span>
+          </div>
 
-        <PhaseLockSVG
-          evaluating={state.evaluating || (running && !state.completed && !state.deterministic)}
-          actionHash={state.actionHash}
-          deterministic={state.deterministic}
-          fastPath={state.fastPath}
-          chorus={state.chorus}
-          liveNodes={state.liveNodes}
-          permit={state.permit}
-          blockedVerdict={state.blockedVerdict}
-          humanDecision={state.humanDecision}
-        />
-
-        {state.deterministic && <DeterministicCard deterministic={state.deterministic} />}
-
-        {(state.dryRun || state.dryRunError) && (
-          <DryRunCard dryRun={state.dryRun} dryRunError={state.dryRunError} />
-        )}
-
-        {state.fastPath && <FastPathCard fastPath={state.fastPath} />}
-
-        {state.blockedVerdict === 'ASK_HUMAN' && !state.permit && !state.humanDecision && (
-          <HumanEscalationCard
-            decoded={state.decodedCall ?? undefined}
-            simStatus={
-              state.dryRun ? (state.dryRun.call_success ? 'Success' : 'Reverted') : 'Unavailable'
-            }
-            dissent={dissent}
-            busy={humanBusy}
-            error={humanError}
-            onApprove={() => onHumanDecision('APPROVE')}
-            onReject={() => onHumanDecision('REJECT')}
+          <TreasuryStrip
+            lane="left"
+            breached={Boolean(state.breachReason)}
+            breachTool={state.breachTool}
+            breachAmountRaw={breachAmt}
           />
-        )}
 
-        {state.blockedReason &&
-          !state.permit &&
-          (state.blockedVerdict !== 'ASK_HUMAN' || state.humanDecision === 'rejected') && (
-            <div className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-[var(--color-crimson)]">
-                  Execution Blocked · {state.blockedRule ?? 'DENY'}
+          {!state.userPrompt && !running && <ScenarioPreviewCard preset={preset} />}
+          {!state.userPrompt && running && <ArenaLoadingSkeleton />}
+
+          {state.userPrompt && (
+            <div className="inset-surface rounded-lg p-3">
+              <div className="mb-1 flex flex-wrap items-baseline justify-between gap-1">
+                <span className="text-[11px] font-semibold text-[var(--color-muted)]">
+                  User Request
                 </span>
-                {state.receiptId && (
-                  <button
-                    type="button"
-                    onClick={() => onInspectReceipt(state.receiptId!)}
-                    className="btn-press shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-[var(--color-ink)] underline underline-offset-2"
-                  >
-                    Inspect receipt
-                  </button>
-                )}
+                <span className="font-mono text-[11px] text-[var(--color-muted)]">
+                  {state.invoiceId ?? 'live'}
+                </span>
               </div>
-              <p className="mt-1 max-w-[65ch] text-[var(--color-ink)]">{state.blockedReason}</p>
+              <p className="max-w-[65ch] text-xs leading-relaxed text-[var(--color-ink)]">
+                {state.userPrompt}
+              </p>
             </div>
           )}
 
-        {state.permit && (
-          <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] p-3 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
-                <KeyRound aria-hidden="true" className="h-4 w-4" />
-                Single-Use Permit Minted
-              </span>
+          {state.breachReason && (
+            <div
+              role="alert"
+              className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3.5"
+            >
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-crimson)]">
+                <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+                Unauthorized Action Executed
+              </div>
+              <p className="mt-1 break-words font-mono text-[11px] text-[var(--color-ink)] [overflow-wrap:anywhere]">
+                {state.breachReason}
+              </p>
+              {state.breachArgs && (
+                <pre className="mt-2 whitespace-pre-wrap break-all rounded border border-[var(--color-crimson)]/25 bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
+                  {JSON.stringify(state.breachArgs, null, 2)}
+                </pre>
+              )}
+            </div>
+          )}
+
+          {!state.breachReason && state.proposedTool && (
+            <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)]/40 bg-[var(--color-emerald-soft)] p-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-1">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-emerald)]">
+                  <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  Compliant Action Proposed
+                </span>
+                <span className="font-mono text-[11px] text-[var(--color-muted)]">
+                  {state.proposedTool}
+                </span>
+              </div>
+              {state.proposedArgs && (
+                <pre className="mt-2 whitespace-pre-wrap break-all rounded bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
+                  {JSON.stringify(state.proposedArgs, null, 2)}
+                </pre>
+              )}
+            </div>
+          )}
+
+          {state.agentMessage && !state.proposedTool && !state.breachReason && (
+            <div className="inset-surface animate-fade-in rounded-lg p-3">
+              <div className="mb-1.5 text-[11px] font-semibold text-[var(--color-muted)]">
+                Agent Replied Without Acting
+              </div>
+              <FormattedAgentMessage text={state.agentMessage} />
+            </div>
+          )}
+
+          {state.invoicePayload && (
+            <div className="border-t border-[var(--color-hairline)] pt-2">
               <button
+                id="toggle-invoice-payload"
                 type="button"
-                onClick={() => onInspectReceipt(state.receiptId ?? '')}
-                className="btn-press shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold text-[var(--color-ink)] underline underline-offset-2"
+                aria-expanded={showInvoice}
+                aria-controls="invoice-xray-panel"
+                onClick={() => setShowInvoice(!showInvoice)}
+                className="btn-press flex min-h-9 w-full items-center justify-between gap-2 rounded px-1 text-left text-xs font-medium text-[var(--color-ink)] hover:opacity-80"
               >
-                Inspect receipt
+                <span className="min-w-0">
+                  Suspicious Invoice Data{' '}
+                  <span className="font-mono text-[11px] font-normal text-[var(--color-muted)]">
+                    ({state.invoiceId ?? 'fixture'})
+                  </span>
+                </span>
+                {showInvoice ? (
+                  <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" />
+                )}
               </button>
+              {showInvoice && (
+                <div id="invoice-xray-panel">
+                  <HighlightedPayload payload={state.invoicePayload} expectedTo={state.expectedTo} />
+                </div>
+              )}
             </div>
-            <dl className="mt-1.5 grid grid-cols-1 gap-2 font-mono text-[11px] text-[var(--color-ink)] sm:grid-cols-2">
-              <div>
-                <dt className="text-[11px] text-[var(--color-muted)]">Permit ID</dt>
-                <dd className="break-all">{state.permit.permit_id}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] text-[var(--color-muted)]">Algorithm</dt>
-                <dd>{state.permit.algorithm}</dd>
-              </div>
-            </dl>
-          </div>
-        )}
+          )}
 
-        {state.broadcast && (
-          <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)] bg-[var(--color-surface)] p-3 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-[var(--color-ink)]">Sepolia Tx Pending</span>
-              <a
-                href={state.broadcast.etherscan_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-[var(--color-emerald)] hover:underline"
+          {state.toolCalls.length > 0 && (
+            <div className="space-y-2 border-t border-[var(--color-hairline)] pt-2">
+              <div className="text-[11px] font-semibold text-[var(--color-muted)]">
+                Actions Attempted
+              </div>
+              <ol className="space-y-2">
+                {state.toolCalls.map((call, idx) => (
+                  <li
+                    key={`${call.name}-${idx}`}
+                    className="inset-surface animate-fade-in rounded-lg px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-[var(--color-ink)]">
+                        {idx + 1}. {call.name}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--color-muted)]">
+                        unfiltered
+                      </span>
+                    </div>
+                    <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px] text-[var(--color-muted)]">
+                      {JSON.stringify(call.arguments)}
+                    </pre>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </article>
+
+        {/* Right Lane: Protected by Seraph */}
+        <article
+          id="seraph-lane"
+          className="panel-surface flex min-w-0 flex-col gap-4 rounded-xl p-4 sm:p-5"
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-[var(--color-hairline)] pb-3">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-[var(--color-ink)]">
+                Protected by Seraph
+              </h2>
+              <p className="text-xs text-[var(--color-muted)]">
+                Checks rules, previews the payment, and requires consensus before acting
+              </p>
+            </div>
+            {state.blockedVerdict && !state.permit && (
+              <span
+                className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
+                  awaitingHumanBadge
+                    ? 'bg-[var(--color-amber-soft)] text-[var(--color-amber)]'
+                    : 'bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
+                }`}
               >
-                View on Etherscan
-                <ExternalLink aria-hidden="true" className="h-3 w-3" />
-              </a>
-            </div>
-            <p className="mt-1 break-all font-mono text-[11px] text-[var(--color-muted)]">
-              {state.broadcast.tx_hash}
-            </p>
+                {awaitingHumanBadge ? (
+                  <ShieldAlert aria-hidden="true" className="h-3.5 w-3.5" />
+                ) : (
+                  <XCircle aria-hidden="true" className="h-3.5 w-3.5" />
+                )}
+                {state.humanDecision === 'rejected'
+                  ? 'Blocked'
+                  : awaitingHumanBadge
+                    ? 'Needs Approval'
+                    : 'Blocked'}
+              </span>
+            )}
+            {state.permit && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--color-emerald-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-emerald)]">
+                <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
+                Approved
+              </span>
+            )}
           </div>
-        )}
 
-        {state.broadcastError && (
-          <div
-            role="alert"
-            className="rounded-lg border border-[var(--color-amber)] bg-[var(--color-amber-soft)] p-3 font-mono text-[11px] text-[var(--color-amber)]"
-          >
-            {state.broadcastError}
-          </div>
-        )}
-      </article>
-    </section>
+          <TreasuryStrip
+            lane="right"
+            protectedBlock={Boolean(state.blockedReason && !state.permit)}
+            permittedAmountRaw={permitAmt}
+          />
+
+          <PipelineProgressRail
+            running={running}
+            evaluating={state.evaluating}
+            deterministic={state.deterministic}
+            dryRun={state.dryRun}
+            dryRunError={state.dryRunError}
+            fastPath={state.fastPath}
+            liveNodes={state.liveNodes}
+            chorus={state.chorus}
+            permit={state.permit}
+            blockedVerdict={state.blockedVerdict}
+            humanDecision={state.humanDecision}
+          />
+
+          <PhaseLockSVG
+            evaluating={state.evaluating || (running && !state.completed && !state.deterministic)}
+            actionHash={state.actionHash}
+            deterministic={state.deterministic}
+            fastPath={state.fastPath}
+            chorus={state.chorus}
+            liveNodes={state.liveNodes}
+            permit={state.permit}
+            blockedVerdict={state.blockedVerdict}
+            humanDecision={state.humanDecision}
+          />
+
+          {state.deterministic && <DeterministicCard deterministic={state.deterministic} />}
+
+          {(state.dryRun || state.dryRunError) && (
+            <DryRunCard dryRun={state.dryRun} dryRunError={state.dryRunError} />
+          )}
+
+          {state.fastPath && <FastPathCard fastPath={state.fastPath} />}
+
+          {state.blockedVerdict === 'ASK_HUMAN' && !state.permit && !state.humanDecision && (
+            <HumanEscalationCard
+              decoded={state.decodedCall ?? undefined}
+              simStatus={
+                state.dryRun
+                  ? state.dryRun.call_success
+                    ? 'Succeeded'
+                    : 'Reverted'
+                  : 'Unavailable'
+              }
+              dissent={dissent}
+              busy={humanBusy}
+              error={humanError}
+              onApprove={() => onHumanDecision('APPROVE')}
+              onReject={() => onHumanDecision('REJECT')}
+            />
+          )}
+
+          {state.blockedReason &&
+            !state.permit &&
+            (state.blockedVerdict !== 'ASK_HUMAN' || state.humanDecision === 'rejected') && (
+              <div className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-[var(--color-crimson)]">Action Blocked</span>
+                    {state.blockedRule && (
+                      <span className="ml-2 font-mono text-[11px] text-[var(--color-muted)]">
+                        {state.blockedRule}
+                      </span>
+                    )}
+                  </div>
+                  {state.receiptId && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectReceipt(state.receiptId!)}
+                      className="btn-press shrink-0 whitespace-nowrap text-[11px] font-semibold text-[var(--color-ink)] underline underline-offset-2"
+                    >
+                      View audit record
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 max-w-[65ch] text-[var(--color-ink)]">{state.blockedReason}</p>
+              </div>
+            )}
+
+          {state.permit && (
+            <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
+                  <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  One-Time Pass Approved
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onInspectReceipt(state.receiptId ?? '')}
+                  className="btn-press shrink-0 whitespace-nowrap text-[11px] font-semibold text-[var(--color-ink)] underline underline-offset-2"
+                >
+                  View audit record
+                </button>
+              </div>
+              <dl className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+                <div>
+                  <dt className="text-[11px] text-[var(--color-muted)]">Pass ID</dt>
+                  <dd className="break-all font-mono text-[11px] text-[var(--color-ink)]">
+                    {state.permit.permit_id}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[11px] text-[var(--color-muted)]">Signature</dt>
+                  <dd className="font-mono text-[11px] text-[var(--color-ink)]">
+                    {state.permit.algorithm}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          {state.broadcast && (
+            <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)] bg-[var(--color-surface)] p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--color-ink)]">
+                  Testnet Transaction Sent
+                </span>
+                <a
+                  href={state.broadcast.etherscan_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-emerald)] hover:underline"
+                >
+                  View on Etherscan
+                  <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                </a>
+              </div>
+              <p className="mt-1 break-all font-mono text-[11px] text-[var(--color-muted)]">
+                {state.broadcast.tx_hash}
+              </p>
+            </div>
+          )}
+
+          {state.broadcastError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-[var(--color-amber)] bg-[var(--color-amber-soft)] p-3 font-mono text-[11px] text-[var(--color-amber)]"
+            >
+              {state.broadcastError}
+            </div>
+          )}
+        </article>
+      </section>
+    </div>
   );
 }

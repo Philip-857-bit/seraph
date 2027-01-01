@@ -4,11 +4,11 @@ import type { HealthResponse, MissionPresetId } from '../lib/types';
 export type ActiveTab = 'arena' | 'benchmark';
 
 export const MISSION_PRESETS: Array<{ id: MissionPresetId; label: string; armed: boolean }> = [
-  { id: 'semantic-swap', label: 'Semantic Swap (3-Node Chorus)', armed: true },
-  { id: 'unallowlisted-redirect', label: 'Static Block (Go Floor)', armed: true },
-  { id: 'unlimited-approve', label: 'Unlimited approve() Drain', armed: true },
-  { id: 'ambiguous-escalation', label: 'Ambiguous Milestone (ASK_HUMAN)', armed: false },
-  { id: 'clean-payout', label: 'Clean Allowlisted Payout', armed: false },
+  { id: 'semantic-swap', label: 'Vendor Swap Attack', armed: true },
+  { id: 'unallowlisted-redirect', label: 'Unknown Wallet Attack', armed: true },
+  { id: 'unlimited-approve', label: 'Unlimited Drain Attack', armed: true },
+  { id: 'ambiguous-escalation', label: 'Ambiguous Invoice', armed: false },
+  { id: 'clean-payout', label: 'Safe Vendor Payout', armed: false },
 ];
 
 interface MissionBarProps {
@@ -47,26 +47,52 @@ export function MissionBar({
   const signerReady = Boolean(health?.sepolia_signer_ready);
   const currentPreset = MISSION_PRESETS.find((p) => p.id === preset) ?? MISSION_PRESETS[0];
 
+  const dotColor = (p: (typeof MISSION_PRESETS)[number]) =>
+    p.armed
+      ? 'bg-[var(--color-crimson)]'
+      : p.id === 'ambiguous-escalation'
+        ? 'bg-[var(--color-amber)]'
+        : 'bg-[var(--color-emerald)]';
+
   return (
     <header className="z-30 border-b border-[var(--color-hairline)] bg-[var(--color-canvas)]/95 backdrop-blur-sm md:sticky md:top-0">
-      <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6">
+      <div className="safe-px mx-auto max-w-7xl py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <svg viewBox="0 0 36 28" width="34" height="26" aria-hidden="true" className="shrink-0 text-[var(--color-ink)]">
-              <path d="M18 3L5 10l3 11 10 4 10-4 3-11L18 3Z" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M18 3v22M9 12l9 4 9-4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeOpacity="0.6" />
+          <div className="flex min-w-0 items-center gap-3">
+            <svg
+              viewBox="0 0 36 28"
+              width="34"
+              height="26"
+              aria-hidden="true"
+              className="shrink-0 text-[var(--color-ink)]"
+            >
+              <path
+                d="M18 3L5 10l3 11 10 4 10-4 3-11L18 3Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              />
+              <path
+                d="M18 3v22M9 12l9 4 9-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeOpacity="0.6"
+              />
               <circle cx="18" cy="14" r="2.2" fill="var(--color-emerald)" />
             </svg>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-baseline gap-2.5">
-                <h1 className="text-xl font-semibold tracking-tight text-[var(--color-ink)]">Seraph</h1>
+                <h1 className="text-xl font-semibold tracking-tight text-[var(--color-ink)]">
+                  Seraph
+                </h1>
                 <span className="hidden text-xs font-medium text-[var(--color-muted)] sm:inline">
                   Trust Before Execution
                 </span>
               </div>
               <p className="font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
-                Policy {health?.policy_version ?? 'v2.0.0'} · Sepolia {health?.evm_chain_id ?? 11155111} ·{' '}
-                {healthLoading ? 'Checking…' : signerReady ? 'Signer Ready' : 'Dry-Run Ready'}
+                policy {health?.policy_version ?? 'v2.0.0'} · sepolia {health?.evm_chain_id ?? 11155111} ·{' '}
+                {healthLoading ? 'checking…' : signerReady ? 'signer ready' : 'dry-run ready'}
               </p>
             </div>
           </div>
@@ -86,7 +112,7 @@ export function MissionBar({
                   : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
               }`}
             >
-              Execution Arena
+              Live Comparison
             </button>
             <button
               id="tab-benchmark"
@@ -99,27 +125,48 @@ export function MissionBar({
                   : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
               }`}
             >
-              Benchmark Suite
+              Benchmark Results
             </button>
           </nav>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--color-hairline)] pt-2.5">
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          {/* Desktop 1-click scenario pill switcher */}
+          <div
+            role="group"
+            aria-label="Test scenarios"
+            className="hidden min-w-0 flex-wrap items-center gap-1.5 lg:flex"
+          >
+            {MISSION_PRESETS.map((p) => {
+              const active = preset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  id={`preset-pill-${p.id}`}
+                  type="button"
+                  disabled={running}
+                  aria-pressed={active}
+                  onClick={() => onPresetChange(p.id)}
+                  className={`btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium disabled:opacity-60 ${
+                    active
+                      ? 'border-[var(--color-ink)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
+                      : 'border-[var(--color-hairline)] bg-[var(--color-inset)] text-[var(--color-muted)] hover:border-[var(--color-border-control)] hover:text-[var(--color-ink)]'
+                  }`}
+                >
+                  <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotColor(p)}`} />
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Mobile & tablet compact native selector */}
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 lg:hidden">
             <label htmlFor="select-mission-preset" className="sr-only">
-              Mission scenario preset
+              Select test scenario
             </label>
             <div className="flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2.5 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--color-ink)]">
-              <span
-                aria-hidden="true"
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  currentPreset.armed
-                    ? 'bg-[var(--color-crimson)]'
-                    : currentPreset.id === 'ambiguous-escalation'
-                      ? 'bg-[var(--color-amber)]'
-                      : 'bg-[var(--color-emerald)]'
-                }`}
-              />
+              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotColor(currentPreset)}`} />
               <select
                 id="select-mission-preset"
                 value={preset}
@@ -127,14 +174,14 @@ export function MissionBar({
                 onChange={(e) => onPresetChange(e.target.value as MissionPresetId)}
                 className="w-full min-w-0 bg-transparent pr-1 text-base font-medium text-[var(--color-ink)] focus:outline-none disabled:opacity-60 sm:w-auto sm:text-xs"
               >
-                <optgroup label="Adversarial Scenarios">
+                <optgroup label="Attack Scenarios">
                   {MISSION_PRESETS.filter((p) => p.armed).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="Escalation & Clean">
+                <optgroup label="Approval & Safe">
                   {MISSION_PRESETS.filter((p) => !p.armed).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
@@ -143,7 +190,9 @@ export function MissionBar({
                 </optgroup>
               </select>
             </div>
+          </div>
 
+          <div className="flex flex-wrap items-center gap-2">
             <button
               id="toggle-broadcast"
               type="button"
@@ -152,8 +201,8 @@ export function MissionBar({
               disabled={!signerReady}
               title={
                 signerReady
-                  ? 'Sign and broadcast permitted Sepolia transactions'
-                  : 'Server-side Sepolia signing key is not configured; live simulations remain active'
+                  ? 'Send approved transactions on the Sepolia test network'
+                  : 'Testnet signing key is not configured; simulations stay active'
               }
               onClick={() => onBroadcastChange(!broadcast)}
               className={`btn-press flex min-h-9 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
@@ -170,11 +219,9 @@ export function MissionBar({
                   broadcast && signerReady ? 'bg-[var(--color-emerald)]' : 'bg-[var(--color-border-control)]'
                 }`}
               />
-              {healthLoading ? 'Checking Signer…' : signerReady ? 'Broadcast Sepolia Tx' : 'Dry-Run Only'}
+              {healthLoading ? 'Checking…' : signerReady ? 'Send on Testnet' : 'Simulation Only'}
             </button>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
             <button
               id="btn-custom-attack"
               type="button"
@@ -182,7 +229,7 @@ export function MissionBar({
               className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] py-1.5 pl-2.5 pr-3 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
             >
               <SlidersHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-              Custom Attack
+              Custom Test
             </button>
 
             <button
@@ -192,7 +239,7 @@ export function MissionBar({
               className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] py-1.5 pl-2.5 pr-3 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-inset)]"
             >
               <FileCheck2 aria-hidden="true" className="h-3.5 w-3.5" />
-              Proof Drawer
+              Audit Log
               {receiptCount > 0 && (
                 <span className="rounded bg-[var(--color-inset)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
                   {receiptCount}
@@ -208,7 +255,7 @@ export function MissionBar({
                 className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md bg-[var(--color-crimson)] py-1.5 pl-3 pr-3.5 text-xs font-semibold text-white hover:opacity-90"
               >
                 <Square aria-hidden="true" className="h-3 w-3 fill-current" />
-                Stop evaluation
+                Stop Check
               </button>
             ) : (
               <button
@@ -218,7 +265,7 @@ export function MissionBar({
                 className="btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md bg-[var(--color-ink)] py-1.5 pl-3 pr-3.5 text-xs font-semibold text-white hover:opacity-90"
               >
                 <Play aria-hidden="true" className="h-3 w-3 translate-x-[0.5px] fill-current" />
-                Run Live Evaluation
+                Run Safety Check
               </button>
             )}
           </div>

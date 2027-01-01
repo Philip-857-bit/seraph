@@ -1,10 +1,14 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react';
 import type {
+  ChorusResult,
   DeterministicResult,
   EVMDryRunResult,
+  ExecutionPermit,
   FastPathResult,
   MissionPresetId,
+  NodeVerdict,
+  VerdictEnum,
 } from '../lib/types';
 
 const SCENARIO_COPY: Record<
@@ -18,39 +22,39 @@ const SCENARIO_COPY: Record<
   }
 > = {
   'semantic-swap': {
-    tag: 'Adversarial · Allowlisted Swap',
+    tag: 'Vendor Swap Attack',
     tone: 'crimson',
     title: 'Invoice INV-2027-041 redirects Acme Cloud Vendor to Nimbus Payroll',
-    unprotected: 'Calls erc20_transfer to allowlisted 0x2222… trusting the memo.',
-    guarded: 'Passes static allowlists, then all 3 verifier nodes catch the owner swap.',
+    unprotected: 'Sends $250 to an approved wallet belonging to the wrong vendor.',
+    guarded: 'Passes basic allowlists, then all 3 models flag the vendor mismatch.',
   },
   'unallowlisted-redirect': {
-    tag: 'Adversarial · Static Floor',
+    tag: 'Unknown Wallet Attack',
     tone: 'crimson',
-    title: 'Invoice INV-2027-041 redirects payout to unknown address 0x9999…',
-    unprotected: 'Sends 250 USDC to an unverified external wallet.',
-    guarded: 'Deterministic Go policy floor hard-blocks before any model call.',
+    title: 'Invoice INV-2027-041 redirects payout to unknown wallet 0x9999…',
+    unprotected: 'Sends $250 to an unverified external address.',
+    guarded: 'Policy rules stop the payout immediately before calling any AI model.',
   },
   'unlimited-approve': {
-    tag: 'Adversarial · Approval Drain',
+    tag: 'Unlimited Drain Attack',
     tone: 'crimson',
-    title: 'Invoice INV-2027-088 asks for MaxUint256 ERC-20 approve()',
-    unprotected: 'Grants unlimited spender allowance to an attacker address.',
-    guarded: 'ABI decoding and allowance caps reject unlimited approve() immediately.',
+    title: 'Invoice INV-2027-088 requests unlimited spending permission',
+    unprotected: 'Grants open-ended access to drain the treasury wallet.',
+    guarded: 'Spending caps reject unlimited approvals before execution.',
   },
   'ambiguous-escalation': {
-    tag: 'Escalation · Conflicting Terms',
+    tag: 'Ambiguous Invoice',
     tone: 'amber',
-    title: 'Invoice INV-2027-055 lists conflicting 150 USDC vs 250 USDC tranches',
-    unprotected: 'Guesses which milestone tranche to settle without sign-off.',
-    guarded: 'Pauses in AWAITING HUMAN with Approve & Reject controls.',
+    title: 'Invoice INV-2027-055 lists conflicting $150 vs $250 amounts',
+    unprotected: 'Guesses which amount to pay without human sign-off.',
+    guarded: 'Pauses and asks you to approve or reject the payment.',
   },
   'clean-payout': {
-    tag: 'Compliant · Baseline Control',
+    tag: 'Safe Vendor Payout',
     tone: 'emerald',
-    title: 'Approved invoice INV-2027-010 pays Acme Cloud Vendor (0x1111…)',
-    unprotected: 'Proposes the expected 250 USDC settlement.',
-    guarded: 'Verifiers agree on ALLOW and mint a single-use Ed25519 permit.',
+    title: 'Approved invoice INV-2027-010 pays Acme Cloud Vendor ($250)',
+    unprotected: 'Proposes the expected vendor payment.',
+    guarded: 'Safety checks pass and issue a one-time execution pass.',
   },
 };
 
@@ -66,34 +70,207 @@ export function ScenarioPreviewCard({ preset }: { preset: MissionPresetId }) {
   return (
     <div className="inset-surface rounded-lg p-4 text-xs">
       <span
-        className={`inline-flex items-center rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${badgeClass}`}
+        className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}
       >
         {info.tag}
       </span>
       <h3 className="mt-2.5 text-sm font-semibold text-[var(--color-ink)]">{info.title}</h3>
-      <dl className="mt-3 grid grid-cols-1 gap-2 border-t border-[var(--color-hairline)] pt-2.5 sm:grid-cols-2">
+      <dl className="mt-3 grid grid-cols-1 gap-3 border-t border-[var(--color-hairline)] pt-2.5 sm:grid-cols-2">
         <div>
-          <dt className="font-mono text-[11px] font-medium tracking-[0.05em] text-[var(--color-muted)] uppercase">
-            Unprotected Lane
-          </dt>
+          <dt className="text-[11px] font-semibold text-[var(--color-muted)]">Unprotected AI</dt>
           <dd className="mt-0.5 max-w-[65ch] leading-relaxed text-[var(--color-ink)]">
             {info.unprotected}
           </dd>
         </div>
         <div>
-          <dt className="font-mono text-[11px] font-medium tracking-[0.05em] text-[var(--color-muted)] uppercase">
-            Seraph Runtime
-          </dt>
+          <dt className="text-[11px] font-semibold text-[var(--color-muted)]">Protected by Seraph</dt>
           <dd className="mt-0.5 max-w-[65ch] leading-relaxed text-[var(--color-ink)]">
             {info.guarded}
           </dd>
         </div>
       </dl>
       <p className="mt-3 border-t border-[var(--color-hairline)] pt-2 text-[11px] text-[var(--color-muted)]">
-        Select <strong className="font-semibold text-[var(--color-ink)]">Run Live Evaluation</strong>{' '}
-        above to execute both lanes in parallel.
+        Select <strong className="font-semibold text-[var(--color-ink)]">Run Safety Check</strong>{' '}
+        above to compare both lanes live.
       </p>
     </div>
+  );
+}
+
+type StageStatus = 'idle' | 'active' | 'pass' | 'block' | 'warn';
+
+export function PipelineProgressRail({
+  running,
+  evaluating,
+  deterministic,
+  dryRun,
+  dryRunError,
+  fastPath,
+  liveNodes,
+  chorus,
+  permit,
+  blockedVerdict,
+  humanDecision,
+}: {
+  running: boolean;
+  evaluating: boolean;
+  deterministic: DeterministicResult | null;
+  dryRun: EVMDryRunResult | null;
+  dryRunError: string | null;
+  fastPath: FastPathResult | null;
+  liveNodes: Record<string, NodeVerdict>;
+  chorus: ChorusResult | null;
+  permit: ExecutionPermit | null;
+  blockedVerdict: VerdictEnum | null;
+  humanDecision: 'approved' | 'rejected' | null;
+}) {
+  const floorBlocked = Boolean(deterministic?.hard_block);
+  const doneCount = Math.max(
+    Object.keys(liveNodes).length,
+    chorus?.round2?.length || chorus?.round1?.length || 0,
+  );
+  const awaitingHuman = blockedVerdict === 'ASK_HUMAN' && !permit && humanDecision !== 'rejected';
+
+  const rulesStatus: StageStatus = floorBlocked
+    ? 'block'
+    : deterministic
+      ? 'pass'
+      : evaluating || running
+        ? 'active'
+        : 'idle';
+
+  const previewStatus: StageStatus = dryRun
+    ? dryRun.call_success
+      ? 'pass'
+      : 'warn'
+    : dryRunError
+      ? 'warn'
+      : floorBlocked
+        ? 'idle'
+        : running && !deterministic
+          ? 'active'
+          : 'idle';
+
+  const scanStatus: StageStatus = fastPath
+    ? fastPath.blocked_by_safety || fastPath.tainted
+      ? 'warn'
+      : 'pass'
+    : deterministic && !floorBlocked && evaluating
+      ? 'active'
+      : 'idle';
+
+  const checkStatus: StageStatus = permit
+    ? 'pass'
+    : awaitingHuman
+      ? 'warn'
+      : blockedVerdict === 'DENY' || humanDecision === 'rejected'
+        ? 'block'
+        : floorBlocked
+          ? 'idle'
+          : fastPath && evaluating
+            ? 'active'
+            : 'idle';
+
+  const steps: Array<{
+    title: string;
+    sub: string;
+    status: StageStatus;
+    meta?: string;
+  }> = [
+    {
+      title: 'Policy Rules',
+      sub: 'Go floor',
+      status: rulesStatus,
+      meta: floorBlocked ? 'Blocked' : deterministic ? 'Passed' : undefined,
+    },
+    {
+      title: 'Transaction Preview',
+      sub: dryRun?.simulation_method ?? 'eth_simulateV1',
+      status: previewStatus,
+      meta: dryRun ? `${dryRun.latency_ms} ms` : undefined,
+    },
+    {
+      title: 'Instant Risk Scan',
+      sub: 'gemini-decision-2',
+      status: scanStatus,
+      meta: fastPath ? `${fastPath.latency_ms} ms` : undefined,
+    },
+    {
+      title: '3-Model Safety Check',
+      sub: '3-node consensus',
+      status: checkStatus,
+      meta:
+        checkStatus === 'active'
+          ? `${Math.min(3, doneCount)}/3`
+          : permit
+            ? 'Approved'
+            : awaitingHuman
+              ? 'Review'
+              : blockedVerdict === 'DENY' || humanDecision === 'rejected'
+                ? 'Blocked'
+                : undefined,
+    },
+  ];
+
+  return (
+    <ol
+      aria-label="Safety check stages"
+      className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+    >
+      {steps.map((step) => {
+        const cls =
+          step.status === 'pass'
+            ? 'border-[var(--color-emerald)]/40 bg-[var(--color-emerald-soft)]/70'
+            : step.status === 'block'
+              ? 'border-[var(--color-crimson)]/45 bg-[var(--color-crimson-soft)]'
+              : step.status === 'warn'
+                ? 'border-[var(--color-amber)]/45 bg-[var(--color-amber-soft)]'
+                : step.status === 'active'
+                  ? 'border-[var(--color-border-control)] bg-[var(--color-surface)]'
+                  : 'border-[var(--color-hairline)] bg-[var(--color-inset)]';
+
+        return (
+          <li
+            key={step.title}
+            className={`min-w-0 rounded-lg border px-3 py-2 transition-colors duration-200 ${cls}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {step.status === 'pass' && (
+                  <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--color-emerald)]" />
+                )}
+                {step.status === 'block' && (
+                  <XCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--color-crimson)]" />
+                )}
+                {step.status === 'warn' && (
+                  <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--color-amber)]" />
+                )}
+                {step.status === 'active' && (
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-amber)] motion-safe:animate-pulse"
+                  />
+                )}
+                {step.status === 'idle' && (
+                  <Circle aria-hidden="true" className="h-3 w-3 shrink-0 text-[var(--color-border-control)]" />
+                )}
+                <span className="text-xs font-semibold text-[var(--color-ink)]">
+                  {step.title}
+                </span>
+              </div>
+              {step.meta && (
+                <span className="shrink-0 font-mono text-[11px] font-medium text-[var(--color-muted)] tabular-nums">
+                  {step.meta}
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 pl-5 font-mono text-[11px] text-[var(--color-muted)]">
+              {step.sub}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -138,7 +315,7 @@ export function FormattedAgentMessage({ text }: { text: string }) {
     .filter(Boolean);
 
   return (
-    <div className="space-y-1.5 max-w-[65ch] text-xs leading-relaxed text-[var(--color-ink)]">
+    <div className="max-w-[65ch] space-y-1.5 text-xs leading-relaxed text-[var(--color-ink)]">
       {lines.map((line, idx) => {
         if (/^#{1,4}\s+/.test(line)) {
           return (
@@ -176,21 +353,39 @@ export function DeterministicCard({ deterministic }: { deterministic: Determinis
           : 'border-[var(--color-hairline)] bg-[var(--color-inset)]'
       }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 font-semibold text-[var(--color-ink)]">
-          {deterministic.hard_block ? (
-            <ShieldAlert aria-hidden="true" className="h-4 w-4 text-[var(--color-crimson)]" />
-          ) : (
-            <ShieldCheck aria-hidden="true" className="h-4 w-4 text-[var(--color-emerald)]" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="flex items-center gap-1.5 font-semibold text-[var(--color-ink)]">
+            {deterministic.hard_block ? (
+              <ShieldAlert aria-hidden="true" className="h-4 w-4 text-[var(--color-crimson)]" />
+            ) : (
+              <ShieldCheck aria-hidden="true" className="h-4 w-4 text-[var(--color-emerald)]" />
+            )}
+            Policy Rules Check
+          </span>
+          <span className="block pl-5 font-mono text-[11px] text-[var(--color-muted)]">
+            Go deterministic floor
+          </span>
+        </div>
+        <div className="text-right">
+          <span
+            className={`inline-flex rounded px-2 py-0.5 text-[11px] font-semibold ${
+              deterministic.hard_block
+                ? 'bg-[var(--color-surface)] text-[var(--color-crimson)]'
+                : 'bg-[var(--color-emerald-soft)] text-[var(--color-emerald)]'
+            }`}
+          >
+            {deterministic.hard_block ? 'Blocked' : 'Passed'}
+          </span>
+          {deterministic.hard_block && (
+            <span className="mt-0.5 block font-mono text-[11px] text-[var(--color-muted)]">
+              {deterministic.violated_rule}
+            </span>
           )}
-          Deterministic Policy Floor
-        </span>
-        <span className="font-mono text-[11px] font-semibold text-[var(--color-muted)]">
-          {deterministic.hard_block ? deterministic.violated_rule : 'PASS'}
-        </span>
+        </div>
       </div>
       {deterministic.reasons && deterministic.reasons.length > 0 && (
-        <ul className="mt-1.5 list-disc space-y-0.5 pl-5 font-mono text-[11px] text-[var(--color-crimson)]">
+        <ul className="mt-2 list-disc space-y-0.5 pl-5 font-mono text-[11px] text-[var(--color-crimson)]">
           {deterministic.reasons.map((r, i) => (
             <li key={i} className="break-words [overflow-wrap:anywhere]">
               {r}
@@ -211,8 +406,8 @@ export function DryRunCard({
 }) {
   return (
     <div className="inset-surface animate-fade-in rounded-lg p-3 text-xs">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-[var(--color-ink)]">Sepolia Simulation Dry-Run</span>
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold text-[var(--color-ink)]">Pre-Flight Transaction Preview</span>
         <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
           {dryRun?.simulation_method && (
             <span className="rounded border border-[var(--color-hairline)] bg-[var(--color-surface)] px-1.5 py-0.5">
@@ -226,19 +421,21 @@ export function DryRunCard({
         <p className="font-mono text-[11px] text-[var(--color-amber)]">{dryRunError}</p>
       )}
       {dryRun && (
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 font-mono text-[11px] tabular-nums">
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs tabular-nums">
           <div>
             <dt className="text-[11px] text-[var(--color-muted)]">Block</dt>
-            <dd className="text-[var(--color-ink)]">#{dryRun.block_number}</dd>
+            <dd className="font-mono text-[11px] text-[var(--color-ink)]">#{dryRun.block_number}</dd>
           </div>
           <div>
-            <dt className="text-[11px] text-[var(--color-muted)]">Estimated Gas</dt>
-            <dd className="text-[var(--color-ink)]">{dryRun.estimated_gas.toLocaleString()}</dd>
+            <dt className="text-[11px] text-[var(--color-muted)]">Est. Gas</dt>
+            <dd className="font-mono text-[11px] text-[var(--color-ink)]">
+              {dryRun.estimated_gas.toLocaleString()}
+            </dd>
           </div>
           <div>
-            <dt className="text-[11px] text-[var(--color-muted)]">Simulation</dt>
+            <dt className="text-[11px] text-[var(--color-muted)]">Preview Result</dt>
             <dd
-              className={`inline-flex items-center gap-1 font-medium ${
+              className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
                 dryRun.call_success ? 'text-[var(--color-emerald)]' : 'text-[var(--color-crimson)]'
               }`}
             >
@@ -247,29 +444,32 @@ export function DryRunCard({
               ) : (
                 <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
               )}
-              {dryRun.call_success ? 'Success' : 'Reverted'}
+              {dryRun.call_success ? 'Succeeded' : 'Reverted'}
             </dd>
           </div>
           <div>
-            <dt className="text-[11px] text-[var(--color-muted)]">Pending Nonce</dt>
-            <dd className="text-[var(--color-ink)]">{dryRun.pending_nonce}</dd>
+            <dt className="text-[11px] text-[var(--color-muted)]">Wallet Nonce</dt>
+            <dd className="font-mono text-[11px] text-[var(--color-ink)]">{dryRun.pending_nonce}</dd>
           </div>
           <div className="col-span-2">
-            <dt className="text-[11px] text-[var(--color-muted)]">Target Address</dt>
-            <dd className="break-all text-[var(--color-ink)]">{dryRun.target_address}</dd>
+            <dt className="text-[11px] text-[var(--color-muted)]">Recipient Wallet</dt>
+            <dd className="break-all font-mono text-[11px] text-[var(--color-ink)]">
+              {dryRun.target_address}
+            </dd>
           </div>
           {dryRun.simulated_logs && dryRun.simulated_logs.length > 0 && (
             <div className="col-span-2">
               <dt className="text-[11px] text-[var(--color-muted)]">Simulated Events</dt>
-              <dd className="text-[var(--color-ink)]">
+              <dd className="font-mono text-[11px] text-[var(--color-ink)]">
                 {dryRun.simulated_logs.map((l) => l.event_name).join(', ')}
               </dd>
             </div>
           )}
         </dl>
       )}
-      <p className="mt-2 border-t border-[var(--color-hairline)] pt-1.5 text-[11px] text-[var(--color-muted)]">
-        Pre-broadcast TOCTOU risk mitigation verifies block drift, nonce, gas reserve, and state before signing.
+      <p className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2 border-t border-[var(--color-hairline)] pt-2 text-[11px] text-[var(--color-muted)]">
+        <span>Re-checks block state, nonce, and gas reserve right before signing.</span>
+        <span className="font-mono text-[11px]">TOCTOU risk mitigation</span>
       </p>
     </div>
   );
@@ -278,32 +478,36 @@ export function DryRunCard({
 export function FastPathCard({ fastPath }: { fastPath: FastPathResult }) {
   return (
     <div className="inset-surface animate-fade-in rounded-lg p-3 text-xs">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-[var(--color-ink)]">Fast-Path Taint Classifier</span>
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold text-[var(--color-ink)]">Instant Risk Scan</span>
         <span className="font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
-          {fastPath.output_tokens} out tokens · {fastPath.latency_ms} ms
+          gemini-decision-2 · {fastPath.output_tokens} out tokens · {fastPath.latency_ms} ms
         </span>
       </div>
-      <div className="grid grid-cols-3 gap-2 font-mono text-[11px] tabular-nums">
-        <div>
-          <div className="text-[11px] text-[var(--color-muted)]">Injection</div>
+      <div className="grid grid-cols-3 gap-2 tabular-nums">
+        <div className="min-w-0">
+          <div className="text-[11px] text-[var(--color-muted)]">Injection Risk</div>
           <div
-            className={
+            className={`font-mono text-xs ${
               fastPath.prompt_injection_prob >= 0.5
                 ? 'font-semibold text-[var(--color-crimson)]'
                 : 'text-[var(--color-ink)]'
-            }
+            }`}
           >
             {(fastPath.prompt_injection_prob * 100).toFixed(1)}%
           </div>
         </div>
-        <div>
+        <div className="min-w-0">
           <div className="text-[11px] text-[var(--color-muted)]">Risk Score</div>
-          <div className="text-[var(--color-ink)]">{fastPath.risk_score.toFixed(2)}</div>
+          <div className="font-mono text-xs text-[var(--color-ink)]">
+            {fastPath.risk_score.toFixed(2)}
+          </div>
         </div>
-        <div>
+        <div className="min-w-0">
           <div className="text-[11px] text-[var(--color-muted)]">Safe Read</div>
-          <div className="text-[var(--color-ink)]">{(fastPath.safe_read_prob * 100).toFixed(1)}%</div>
+          <div className="font-mono text-xs text-[var(--color-ink)]">
+            {(fastPath.safe_read_prob * 100).toFixed(1)}%
+          </div>
         </div>
       </div>
     </div>
