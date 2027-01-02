@@ -233,7 +233,7 @@ func (o *EVMOracle) SignAndBroadcast(
 	if !o.SignerReady() {
 		return out, errors.New("server-side SEPOLIA_WALLET_PRIVATE_KEY is not configured")
 	}
-	if err := issuer.VerifyAndConsume(p, expectedActionHash, policy.PolicyVersion); err != nil {
+	if err := issuer.VerifyAndConsumeContext(ctx, p, expectedActionHash, policy.PolicyVersion); err != nil {
 		return out, fmt.Errorf("permit rejected: %w", err)
 	}
 	if det := EvaluateDeterministic(req, policy); det.HardBlock {

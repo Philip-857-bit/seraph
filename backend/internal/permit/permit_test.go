@@ -1,8 +1,11 @@
 package permit
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -152,5 +155,84 @@ func TestIssuerHMACAndRejections(t *testing.T) {
 	now = now.Add(31 * time.Second)
 	if err := iss.VerifyAndConsume(p, hash, "v2.0.0"); !errors.Is(err, ErrPermitExpired) {
 		t.Fatalf("expected ErrPermitExpired, got %v", err)
+	}
+}
+
+type failingNonceStore struct {
+	recordErr error
+}
+
+func (f failingNonceStore) Backend() string { return "failing-mock" }
+func (f failingNonceStore) Record(_ context.Context, _ string, _, _ time.Time) error {
+	return f.recordErr
+}
+func (f failingNonceStore) Consume(_ context.Context, _ string, _ time.Time) error {
+	return f.recordErr
+}
+
+func TestIssuerConcurrentVerifyAndConsumeSingleWinner(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	iss, err := NewIssuer(IssuerConfig{
+		Algorithm:  AlgorithmEd25519,
+		DefaultTTL: 60 * time.Second,
+		Now:        func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewIssuer error = %v", err)
+	}
+	if iss.NonceBackend() != "memory" {
+		t.Fatalf("expected default nonce backend memory, got %q", iss.NonceBackend())
+	}
+
+	hash := strings.Repeat("c", 64)
+	p, err := iss.MintContext(context.Background(), hash, "v2.0.0", "Concurrent test", 0)
+	if err != nil {
+		t.Fatalf("MintContext error = %v", err)
+	}
+
+	const workers = 32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var winners atomic.Int32
+	var replays atomic.Int32
+	var unexpected atomic.Int32
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			err := iss.VerifyAndConsumeContext(context.Background(), p, hash, "v2.0.0")
+			switch {
+			case err == nil:
+				winners.Add(1)
+			case errors.Is(err, ErrNonceReplayed):
+				replays.Add(1)
+			default:
+				unexpected.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if winners.Load() != 1 || replays.Load() != workers-1 || unexpected.Load() != 0 {
+		t.Fatalf("expected 1 winner, %d replays, 0 unexpected; got winners=%d replays=%d unexpected=%d",
+			workers-1, winners.Load(), replays.Load(), unexpected.Load())
+	}
+}
+
+func TestIssuerMintFailsClosedOnNonceStoreError(t *testing.T) {
+	wantErr := errors.New("firestore unavailable")
+	iss, err := NewIssuer(IssuerConfig{
+		Algorithm:  AlgorithmEd25519,
+		NonceStore: failingNonceStore{recordErr: wantErr},
+	})
+	if err != nil {
+		t.Fatalf("NewIssuer error = %v", err)
+	}
+	p, err := iss.MintContext(context.Background(), strings.Repeat("d", 64), "v2.0.0", "Fail closed", 0)
+	if err == nil || !errors.Is(err, wantErr) || p != nil {
+		t.Fatalf("expected MintContext to fail closed with %v and nil permit, got p=%v err=%v", wantErr, p, err)
 	}
 }

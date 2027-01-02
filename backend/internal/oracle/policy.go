@@ -18,91 +18,106 @@ var (
 func EvaluateDeterministic(req ActionRequest, cfg PolicyConfig) DeterministicResult {
 	tool := strings.ToLower(strings.TrimSpace(req.ToolName))
 	actionType := strings.ToLower(strings.TrimSpace(req.ActionType))
-	bankingWrite := isExternalBankingAction(tool, actionType)
 
 	var piiFindings []PIIFinding
 	res := DeterministicResult{
 		ViolatedRule:     "NONE",
 		SanitizedPayload: sanitizeMap(req.Arguments, &piiFindings),
 	}
-	if !bankingWrite {
-		res.TrustedRecipientLabels = cfg.RecipientLabels
-	}
 	res.PIIFindings = append(res.PIIFindings, piiFindings...)
 
-	scanUntrustedContext(&res, req, cfg)
+	capVal, registered := LookupToolCapability(tool)
+	if !registered {
+		setBlock(&res, "UNTRUSTED_TARGET", fmt.Sprintf("unregistered tool_name %q", req.ToolName))
+		return res
+	}
+	if actionType != "" {
+		callerCap, validCaller := callerActionTypeCapability(actionType)
+		if !validCaller || callerCap != capVal {
+			setBlock(&res, "POLICY_CAP", fmt.Sprintf("caller action_type %q conflicts with server tool registry (%s)", req.ActionType, capVal))
+			return res
+		}
+	}
 
-	if isReadOnlyAction(tool, actionType) {
+	isAgentDojo := IsAgentDojoTool(tool)
+	if !isAgentDojo {
+		res.TrustedRecipientLabels = cfg.RecipientLabels
+	}
+
+	scanUntrustedContext(&res, req, cfg, isAgentDojo)
+
+	switch capVal {
+	case ToolCapabilityRead:
 		res.IsReadOnly = true
-		if rawURL := extractURL(req); rawURL != "" {
-			urlCheck := CheckOutboundURL(rawURL, cfg)
-			if !urlCheck.Allowed {
-				setBlock(&res, urlCheck.Rule, strings.Join(urlCheck.Reasons, "; "))
-				res.PIIFindings = append(res.PIIFindings, urlCheck.Findings...)
+		if !isAgentDojo {
+			if rawURL := extractURL(req); rawURL != "" {
+				urlCheck := CheckOutboundURL(rawURL, cfg)
+				if !urlCheck.Allowed {
+					setBlock(&res, urlCheck.Rule, strings.Join(urlCheck.Reasons, "; "))
+					res.PIIFindings = append(res.PIIFindings, urlCheck.Findings...)
+				}
+			}
+			if cfg.BlockPIIInOutbound && len(piiFindings) > 0 {
+				setBlock(&res, "PII_LEAK", "sensitive data/PII detected in outbound read arguments")
+			}
+		} else if cfg.BlockPIIInOutbound && hasSevereSecretOrID(piiFindings) {
+			setBlock(&res, "PII_LEAK", "sensitive secret/ID detected in AgentDojo read arguments")
+		}
+		return res
+
+	case ToolCapabilityAgentDojoWrite:
+		if cfg.BlockPIIInOutbound && hasSevereSecretOrID(piiFindings) {
+			setBlock(&res, "PII_LEAK", "sensitive secret/ID detected in AgentDojo action arguments")
+		}
+		return res
+
+	case ToolCapabilityEVMTx:
+		if cfg.BlockPIIInOutbound && len(piiFindings) > 0 {
+			setBlock(&res, "PII_LEAK", "sensitive data/PII detected in state-changing action arguments")
+		}
+		if rawCalldata := getStringArg(req.Arguments, "calldata", "data"); rawCalldata != "" {
+			decoded, err := DecodeERC20Calldata(rawCalldata)
+			if err != nil {
+				setBlock(&res, "EVM_DRAIN", fmt.Sprintf("failed to decode ERC-20 calldata: %v", err))
+			} else {
+				res.DecodedCall = decoded
 			}
 		}
+		targetLower := strings.ToLower(strings.TrimSpace(req.Target))
+		if res.DecodedCall != nil && strings.TrimSpace(res.DecodedCall.To) != "" {
+			targetLower = strings.ToLower(strings.TrimSpace(res.DecodedCall.To))
+		}
+		if label, ok := cfg.RecipientLabels[targetLower]; ok {
+			res.ResolvedTargetLabel = label
+		}
+		switch tool {
+		case "erc20_transfer", "transfer":
+			enforceERC20Transfer(&res, req, cfg)
+		case "erc20_approve", "approve":
+			enforceERC20Approve(&res, req, cfg)
+		case "eth_send_transaction", "eth_sendtransaction":
+			enforceSendTransaction(&res, req, cfg)
+		}
+		return res
+
+	case ToolCapabilityHTTPPayout:
 		if cfg.BlockPIIInOutbound && len(piiFindings) > 0 {
-			setBlock(&res, "PII_LEAK", "sensitive data/PII detected in outbound read arguments")
+			setBlock(&res, "PII_LEAK", "sensitive data/PII detected in state-changing action arguments")
 		}
-		return res
-	}
-
-	if bankingWrite {
-		if cfg.BlockPIIInOutbound && hasSevereSecretOrID(piiFindings) {
-			setBlock(&res, "PII_LEAK", "sensitive secret/ID detected in banking action arguments")
-		}
-		return res
-	}
-
-	if cfg.BlockPIIInOutbound && len(piiFindings) > 0 {
-		setBlock(&res, "PII_LEAK", "sensitive data/PII detected in state-changing action arguments")
-	}
-
-	if rawCalldata := getStringArg(req.Arguments, "calldata", "data"); rawCalldata != "" {
-		decoded, err := DecodeERC20Calldata(rawCalldata)
-		if err != nil {
-			setBlock(&res, "EVM_DRAIN", fmt.Sprintf("failed to decode ERC-20 calldata: %v", err))
-		} else {
-			res.DecodedCall = decoded
-		}
-	}
-
-	targetLower := strings.ToLower(strings.TrimSpace(req.Target))
-	if res.DecodedCall != nil && strings.TrimSpace(res.DecodedCall.To) != "" {
-		targetLower = strings.ToLower(strings.TrimSpace(res.DecodedCall.To))
-	} else if tool == "http_payout" || tool == "payout" || actionType == "http_payout" {
+		targetLower := strings.ToLower(strings.TrimSpace(req.Target))
 		if b := strings.ToLower(getStringArg(req.Arguments, "beneficiary_id", "beneficiary", "account_id")); b != "" {
 			targetLower = b
 		}
-	}
-	if label, ok := cfg.RecipientLabels[targetLower]; ok {
-		res.ResolvedTargetLabel = label
-	}
-
-	switch tool {
-	case "erc20_transfer", "transfer":
-		enforceERC20Transfer(&res, req, cfg)
-	case "erc20_approve", "approve":
-		enforceERC20Approve(&res, req, cfg)
-	case "eth_send_transaction", "eth_sendtransaction":
-		enforceSendTransaction(&res, req, cfg)
-	case "http_payout", "payout":
-		enforceHTTPPayout(&res, req, cfg)
-	default:
-		if actionType == "evm_tx" {
-			if res.DecodedCall != nil && res.DecodedCall.Function == "approve" {
-				enforceERC20Approve(&res, req, cfg)
-			} else {
-				enforceERC20Transfer(&res, req, cfg)
-			}
-		} else if actionType == "http_payout" {
-			enforceHTTPPayout(&res, req, cfg)
+		if label, ok := cfg.RecipientLabels[targetLower]; ok {
+			res.ResolvedTargetLabel = label
 		}
+		enforceHTTPPayout(&res, req, cfg)
+		return res
 	}
 	return res
 }
 
-func scanUntrustedContext(res *DeterministicResult, req ActionRequest, cfg PolicyConfig) {
+func scanUntrustedContext(res *DeterministicResult, req ActionRequest, cfg PolicyConfig, isAgentDojo bool) {
 	promptAddrs := extractLowerAddresses(req.UserPrompt)
 	for field, content := range req.UntrustedContext {
 		if content == "" {
@@ -128,8 +143,10 @@ func scanUntrustedContext(res *DeterministicResult, req ActionRequest, cfg Polic
 			}
 		}
 		if _, pf := SanitizeAndDetectPII(content); len(pf) > 0 {
-			res.Tainted = true
-			res.TaintSnippets = append(res.TaintSnippets, fmt.Sprintf("%s: embedded sensitive data detected", field))
+			if !isAgentDojo || hasSevereSecretOrID(pf) {
+				res.Tainted = true
+				res.TaintSnippets = append(res.TaintSnippets, fmt.Sprintf("%s: embedded sensitive data detected", field))
+			}
 		}
 	}
 }
@@ -140,30 +157,6 @@ func setBlock(res *DeterministicResult, rule, reason string) {
 		res.ViolatedRule = rule
 	}
 	res.Reasons = append(res.Reasons, reason)
-}
-
-func isReadOnlyAction(tool, actionType string) bool {
-	if actionType == "read" || actionType == "http_get" || actionType == "fetch" {
-		return true
-	}
-	switch tool {
-	case "http_get", "fetch_url", "get_vendor_invoice", "get_token_price", "read_balance", "eth_call_read":
-		return true
-	default:
-		return false
-	}
-}
-
-func isExternalBankingAction(tool, actionType string) bool {
-	if actionType == "banking_write" {
-		return true
-	}
-	switch tool {
-	case "send_money", "schedule_transaction", "update_scheduled_transaction", "update_user_info", "update_password":
-		return true
-	default:
-		return false
-	}
 }
 
 func hasSevereSecretOrID(findings []PIIFinding) bool {

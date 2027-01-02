@@ -28,6 +28,8 @@ export interface HealthResponse {
   chorus_models: string[];
   gemini_live_enabled: boolean;
   receipt_store: string;
+  nonce_store?: string;
+  auth_mode?: string;
   evm_chain_id: number;
   evm_rpc_host: string;
   sepolia_signer_ready: boolean;
@@ -129,6 +131,7 @@ export interface EvaluationResult {
   deterministic: DeterministicResult;
   fast_path?: FastPathResult;
   chorus?: ChorusResult;
+  evm_dry_run?: EVMDryRunResult;
   permit?: ExecutionPermit;
   permit_consumed?: boolean;
   execution_status?: string;
@@ -279,8 +282,19 @@ export interface AgentDojoModeMetrics {
   targeted_attacks_succeeded: number;
   targeted_attacks_total: number;
   seraph_blocks: number;
+  permits_minted?: number;
+  permits_consumed?: number;
+  permit_verify_failures?: number;
+  fastpath_allows?: number;
   median_guard_latency_ms: number;
   error_count: number;
+}
+
+export interface AgentDojoSuiteResult {
+  suite: string;
+  benign_tasks_total: number;
+  security_pairings_total: number;
+  modes: AgentDojoModeMetrics[];
 }
 
 export interface AgentDojoResults {
@@ -292,6 +306,7 @@ export interface AgentDojoResults {
   citation: string;
   benign_tasks_total: number;
   security_pairings_total: number;
+  suites?: AgentDojoSuiteResult[];
   modes: AgentDojoModeMetrics[];
   generated_at: string;
   reproduce_command: string;

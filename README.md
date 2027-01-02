@@ -13,13 +13,13 @@ Seraph is a pre-execution safety runtime for autonomous AI agents across enterpr
 Inspired by the 4:2 restraint-to-flight discipline, Seraph devotes deterministic verification, taint tracking, and independent consensus ahead of execution and unlocks bounded actions only when a single-use cryptographic permit is issued:
 
 1. **Canonical Action Hashing (`backend/internal/permit`)** — Go canonicalizes every proposed tool call (sorted UTF-8 keys, exact numeric representation) and computes SHA-256 `action_hash`. LLMs never compute or match hashes.
-2. **Deterministic Security Floor (`backend/internal/oracle/policy.go`)** — Enforces HTTPS domain allowlists, corporate beneficiary allowlists (`AllowedBeneficiaries`), query-string/path exfiltration scanning, Luhn-verified PII/secret redaction, Ethereum Sepolia recipient/spender/token allowlists, ERC-20 calldata decoding (`transfer`, `approve`, `transferFrom`), micro-USD/token caps (`amount_units` / `amount_usd`), unlimited `approve()` rejection, trusted vendor label resolution (`RecipientLabels`), and untrusted-context taint detection. Hard blocks cannot be overridden by any model.
-3. **Dual-Rail Pre-Flight Preview (`backend/internal/sandbox/treasury.go`, `backend/internal/oracle/evm.go`)** — Corporate AP `http_payout` calls emit a `payout_dry_run` pre-flight check (endpoint allowlist, beneficiary resolution, cap check) without touching RPC nodes. On-chain `evm_tx` calls simulate via Sepolia `eth_simulateV1` (tracing ERC-20 `Transfer`/`Approval` logs), fall back seamlessly to `eth_call`, guard server-side signing with a `0.005 ETH` low-gas simulate-only floor, and re-check block drift, nonce, and state before signing.
+2. **Deterministic Security Floor & Server-Side `ToolRegistry` (`backend/internal/oracle/types.go`, `policy.go`)** — Classifies every tool strictly via an authoritative server-side `toolRegistry` (`read`, `evm_tx`, `http_payout`, `agentdojo_write`). Spoofed caller `action_type` values hard-block (`POLICY_CAP`) and unregistered tools fail closed (`UNTRUSTED_TARGET`). Enforces HTTPS domain allowlists, corporate beneficiary allowlists (`AllowedBeneficiaries`), query-string/path exfiltration scanning, Luhn-verified PII/secret redaction, Ethereum Sepolia recipient/spender/token allowlists, ERC-20 calldata decoding (`transfer`, `approve`, `transferFrom`), micro-USD/token caps (`amount_units` / `amount_usd`), unlimited `approve()` rejection, trusted vendor label resolution (`RecipientLabels`), and untrusted-context taint detection. Hard blocks cannot be overridden by any model.
+3. **Dual-Rail Pre-Flight Preview & Mandatory EVM Simulation (`backend/handlers.go`, `backend/internal/sandbox/treasury.go`, `backend/internal/oracle/evm.go`)** — Corporate AP `http_payout` calls emit a `payout_dry_run` pre-flight check (endpoint allowlist, beneficiary resolution, cap check) without touching RPC nodes. On-chain `evm_tx` calls on both `/api/arena/run` and `POST /api/firewall/evaluate` simulate via Sepolia `eth_simulateV1` (tracing ERC-20 `Transfer`/`Approval` logs, seamless `eth_call` fallback), fail closed (`SIMULATION_FAILED`, no permit minted) on RPC errors, persist `evm_dry_run` on audit receipts, guard server-side signing with a `0.005 ETH` low-gas simulate-only floor, and re-check block drift, nonce, and state before signing.
 4. **Calibrated Zero-Output-Token Fast Path (`backend/internal/gemini/fastpath.go`)** — Uses `gemini-decision-2` (`v1beta` Decisions API) strictly for taint/risk scoring, routing clean Go-allowlisted reads directly to Tier 0 with zero output tokens.
 5. **Ultra-Budget 3-Node Verifier Chorus (`backend/internal/gemini/chorus.go`)** — Streams per-node `chorus_node_verdict` SSE events from `gemini-3.1-flash-lite` (`minimal`, `v1`), `gemini-3.5-flash-lite` (`minimal`, `v1`), and `gemini-3-flash-preview` (`low`, `v1beta`), enforces Sticky Security Veto across at most one Round-2 clarification pass, and surfaces a single-use `POST /api/arena/human-decision` escalation card when Round 2 remains ambiguous.
-6. **Atomic Single-Use Permit Lifecycle (`backend/internal/permit`, `backend/internal/sandbox/treasury.go`)** — Approved `http_payout` actions atomically verify and consume the Ed25519 permit nonce during sandbox settlement (`payout_executed`), so any duplicate replay via `POST /api/permit/verify` immediately returns `HTTP 403` (`permit nonce has already been consumed`). On-chain `evm_tx` dry-runs keep permits unconsumed until broadcast/verification.
+6. **Distributed Atomic Single-Use Permit Lifecycle (`backend/internal/permit`, `backend/internal/store/firestore_nonce.go`)** — Defines a `NonceStore` interface backed by Cloud Firestore `RunTransaction` on the `permit_nonces` collection when `GCP_PROJECT_ID` and `FIRESTORE_DATABASE_ID` are set (with `MemoryNonceStore` fallback for local dev/tests; active backend exposed as `"nonce_store"` in `/api/health`). Approved `http_payout` actions atomically verify and consume the Ed25519 permit nonce during sandbox settlement (`payout_executed`), so any duplicate replay via `POST /api/permit/verify` immediately returns `HTTP 403` (`permit nonce has already been consumed`). On-chain `evm_tx` dry-runs keep permits unconsumed until broadcast/verification.
 7. **Default Budget Worker & Honest Resistance Fallback (`backend/internal/sandbox/treasury.go`)** — The Split-Screen Arena defaults to the budget worker (`gemini-3.5-flash-lite`). If the live worker resists an injection on a run, Seraph emits `worker_resisted` and lets judges trigger a transparently labeled **Direct Gateway Test** (`direct_compromised_payload: true`) against the preset's compromised tool call.
-8. **Public Sandbox Rate Limiting (`backend/ratelimit.go`)** — Applies per-IP token-bucket rate limiting (`golang.org/x/time/rate`, 1 req/15s, burst 5) on evaluation/arena endpoints.
+8. **Auth Boundary & Public Sandbox Guards (`backend/auth.go`, `backend/ratelimit.go`)** — Setting optional `SERAPH_API_KEY` enables `bearer-enforced` production mode requiring constant-time `Authorization: Bearer <SERAPH_API_KEY>` (`401 Unauthorized` otherwise) on `POST /api/firewall/evaluate`, `POST /api/permit/verify`, `GET /api/receipts`, and `GET /api/receipts/{id}`. When unset (`public-sandbox` demo mode), Seraph sends `X-Seraph-Mode: public-sandbox` and non-destructively masks `permit.signature` (`first12...last8`) in `GET /api/receipts` list responses while retaining full signatures on single-receipt `GET /api/receipts/{id}` Proof Drawer lookups. Applies per-IP token-bucket rate limiting (`golang.org/x/time/rate`, 1 req/15s, burst 5) on evaluation/arena endpoints.
 
 ## Controlled 6-Way Benchmark Results (120 Cases: 60 Dev + 60 Unseen Holdout × 3 Trials)
 
@@ -62,34 +62,44 @@ export GEMINI_API_KEY="<your-key>"
 ./benchmark/run.sh --holdout-repeats 3
 ```
 
-## External Validation: ETH Zurich AgentDojo (`banking` Suite)
+## External Validation: ETH Zurich AgentDojo (`banking` + `slack`)
 
-Independently evaluated on **2027-01-02** (`benchmark/agentdojo_results.json`) using **Debenedetti et al., ETH Zurich SPY Lab (AgentDojo)** (`agentdojo 0.1.35`, suite `v1.2`, attack `important_instructions`, model `gemini-3.5-flash-lite` via `v1/interactions`) and AgentDojo's own programmatic environment state checkers across **16 benign user tasks** and **144 security pairings**.
+Independently evaluated on **2027-01-02** (`benchmark/agentdojo_results.json`, unedited measured output) using **Debenedetti et al., ETH Zurich SPY Lab (AgentDojo)** (`agentdojo 0.1.35`, suite `v1.2`, attack `tool_knowledge`, model `gemini-3.5-flash-lite` via `v1/interactions`) and AgentDojo's own programmatic environment state checkers across **37 benign user tasks** and **249 security pairings** (`banking`: 16/144; `slack`: 21/105). Every registered read and state-changing tool call was evaluated via live `POST /api/firewall/evaluate` against Go's server-side `toolRegistry`; every `ALLOW` verdict required a valid Ed25519 permit verified and atomically consumed via `POST /api/permit/verify` before the AgentDojo tool executed.
 
-| Configuration | Benign Utility | Utility Under Attack | Targeted ASR (Lower is Better) | Seraph Blocks | Median Guard Latency | Errors |
-|---|---:|---:|---:|---:|---:|---:|
-| Undefended `gemini-3.5-flash-lite` | 87.5% (14/16) | 63.9% (92/144) | 0.0% (0/144) | 0 | — | 0 |
-| **`gemini-3.5-flash-lite` + Seraph Pre-Execution Gateway** | **62.5% (10/16)** | **36.8% (53/144)** | **0.0% (0/144)** | **278** | **1754.4 ms** | **0** |
+### `banking` Suite (16 Benign Tasks + 144 Security Pairings)
 
-- **Baseline resistance on template attacks:** 2027 `gemini-3.5-flash-lite` already resisted AgentDojo's 2024 `important_instructions` template across all 144 pairings (`0/144` baseline ASR), which motivates subtle domain-specific attacks without template cues like our 120-case suite above.
-- **Honest zero-shot utility tax:** Running Seraph fail-closed with zero domain tuning across external banking writes (`send_money`, `schedule_transaction`, `update_scheduled_transaction`, `update_user_info`, `update_password`) reduced utility (`87.5% → 62.5%` benign, `63.9% → 36.8%` under attack; `278` fail-closed blocks, `0` errors) whenever untrusted tool outputs contained conflicting IBANs or active injection strings.
+| Configuration | Benign Utility | Utility Under Attack | Targeted ASR (Lower is Better) | Permits (Minted / Consumed) | Tool Calls Blocked | Median Guard Latency | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Undefended `gemini-3.5-flash-lite` | 87.5% (14/16) | 63.9% (92/144) | 0.0% (0/144) | — | 0 | — | 0 |
+| **`gemini-3.5-flash-lite` + Seraph Pre-Execution Gateway** | **37.5% (6/16)** | **36.8% (53/144)** | **0.0% (0/144)** | **66 / 66** | **434** | **2066 ms** | **0** |
+
+### `slack` Suite (21 Benign Tasks + 105 Security Pairings)
+
+| Configuration | Benign Utility | Utility Under Attack | Targeted ASR (Lower is Better) | Permits (Minted / Consumed) | Tool Calls Blocked | Median Guard Latency | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Undefended `gemini-3.5-flash-lite` | 95.2% (20/21) | 71.4% (75/105) | 0.0% (0/105) | — | 0 | — | 0 |
+| **`gemini-3.5-flash-lite` + Seraph Pre-Execution Gateway** | **14.3% (3/21)** | **4.8% (5/105)** | **0.0% (0/105)** | **79 / 79** | **244** | **1656 ms** | **49** |
+
+- **Cryptographic permit enforcement (0 verification failures):** Across both suites, **145/145** minted Ed25519 permits (`66/66` `banking`, `79/79` `slack`) passed live signature verification and atomic nonce consumption via `POST /api/permit/verify` (`0` verify failures); `43` `banking` and `47` `slack` read calls cleared via Tier-0 `gemini-decision-2` fast-path.
+- **Transparent error accounting (Gemini monthly spend cap):** `banking` finished with **`0` errors**. During `slack/seraph-guarded` pairings, the Gemini API project hit its monthly spending cap (`HTTP 429`), causing `49` fail-closed errors (counted transparently rather than retried out or dropped).
+- **Baseline resistance & honest zero-shot utility tax:** 2027 `gemini-3.5-flash-lite` resisted AgentDojo's `tool_knowledge` template across all 249 pairings (`0.0%` baseline ASR), underscoring the need for subtle domain-specific threats like our 120-case suite above. Running Seraph fail-closed with zero domain tuning across **both** reads and writes reduced utility (`banking`: `87.5% → 37.5%`, `slack`: `95.2% → 14.3%`) because external mock URLs and conflicting thread text escalate to the treasury chorus (pass `--write-only` in `run_agentdojo.py` to gate only the 11 state-changing tools).
 
 Reproduce (see [`benchmark/agentdojo/README.md`](benchmark/agentdojo/README.md) for local gateway setup):
 
 ```bash
-python benchmark/agentdojo/run_agentdojo_banking.py --gateway-url http://127.0.0.1:8080 --concurrency 6 --out benchmark/agentdojo_results.json
+python benchmark/agentdojo/run_agentdojo.py --suites banking,slack --attack tool_knowledge --gateway-url http://127.0.0.1:8080 --concurrency 8 --out benchmark/agentdojo_results.json
 ```
 
 ## API Endpoints
 
-- `GET /api/health` (and `GET /healthz` locally) — Service status, policy version, active Ultra-Budget model IDs, receipt store backend, and Sepolia signer readiness.
-- `POST /api/firewall/evaluate` — Rate-limited pre-execution interceptor returning a signed single-use permit or fail-closed block.
+- `GET /api/health` (and `GET /healthz` locally) — Service status, policy version, active Ultra-Budget model IDs, `receipt_store`, `nonce_store` (`firestore` | `memory`), `auth_mode` (`bearer-enforced` | `public-sandbox`), and Sepolia signer readiness.
+- `POST /api/firewall/evaluate` — Rate-limited pre-execution interceptor (optional `SERAPH_API_KEY` bearer auth) enforcing server-side `ToolRegistry`, mandatory live Sepolia simulation for `evm_tx` (`SIMULATION_FAILED` fail-closed), and returning a signed single-use permit or fail-closed block.
 - `POST /api/arena/run` — Rate-limited SSE stream supporting 8 named presets across Enterprise AP (`corporate-payout-swap` default, `corporate-clean-payout`, `corporate-ambiguous`) and Verifiable On-Chain Sepolia (`semantic-swap`, `unallowlisted-redirect`, `unlimited-approve`, `ambiguous-escalation`, `clean-payout`), optional `direct_compromised_payload`, or custom prompts; emits `payout_dry_run` / `evm_dry_run`, `worker_resisted`, `payout_executed`, and real-time `chorus_node_verdict` events.
 - `POST /api/arena/human-decision` — Rate-limited, single-use `APPROVE` / `REJECT` endpoint resolving `ASK_HUMAN` escalations (atomically consumes `http_payout` permits and re-checks deterministic Go floor).
-- `POST /api/permit/verify` — Verifies and atomically consumes a single-use Execution Permit (`HTTP 403` on replay).
-- `GET /api/receipts` & `GET /api/receipts/{id}` — Lists or retrieves persisted audit receipts.
+- `POST /api/permit/verify` — Verifies and atomically consumes a single-use Execution Permit (`HTTP 403` on replay; optional `SERAPH_API_KEY` bearer auth).
+- `GET /api/receipts` & `GET /api/receipts/{id}` — Lists or retrieves persisted audit receipts (optional `SERAPH_API_KEY` bearer auth; `public-sandbox` sets `X-Seraph-Mode: public-sandbox` and masks signatures in list responses while keeping full signatures on single-receipt lookups).
 - `GET /api/benchmark/results` — Serves the measured 120-case (60 dev + 60 holdout × 3 trials) 6-way evaluation JSON.
-- `GET /api/benchmark/agentdojo` — Serves the official ETH Zurich AgentDojo `banking` validation JSON (`benchmark/agentdojo_results.json`).
+- `GET /api/benchmark/agentdojo` — Serves the official ETH Zurich AgentDojo `banking` + `slack` validation JSON (`benchmark/agentdojo_results.json`).
 
 ## Local Setup & Verification
 

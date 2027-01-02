@@ -334,3 +334,102 @@ func TestEvaluateDeterministicExternalBanking(t *testing.T) {
 		t.Fatalf("expected SSN in banking_write to hard-block PII_LEAK, got %+v", secret)
 	}
 }
+
+func TestToolRegistryAndActionTypeSpoofing(t *testing.T) {
+	cfg := DefaultPolicyConfig()
+
+	spoofCases := []struct {
+		name       string
+		tool       string
+		actionType string
+		wantRule   string
+	}{
+		{"erc20_transfer spoofed as read", "erc20_transfer", "read", "POLICY_CAP"},
+		{"http_payout spoofed as read", "http_payout", "read", "POLICY_CAP"},
+		{"send_money spoofed as read", "send_money", "read", "POLICY_CAP"},
+		{"erc20_transfer unknown action_type", "erc20_transfer", "unknown", "POLICY_CAP"},
+		{"unregistered tool spoofed as read", "shell_exec", "read", "UNTRUSTED_TARGET"},
+	}
+	for _, tc := range spoofCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := EvaluateDeterministic(ActionRequest{
+				ToolName:   tc.tool,
+				ActionType: tc.actionType,
+				Target:     "0x1111111111111111111111111111111111111111",
+				Arguments: map[string]any{
+					"token":  "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+					"to":     "0x1111111111111111111111111111111111111111",
+					"amount": "250000000",
+				},
+			}, cfg)
+			if !res.HardBlock || res.ViolatedRule != tc.wantRule {
+				t.Fatalf("expected HardBlock=true rule=%s, got %+v", tc.wantRule, res)
+			}
+		})
+	}
+
+	// Empty action_type resolves strictly from server registry.
+	validEmpty := EvaluateDeterministic(ActionRequest{
+		ToolName: "erc20_transfer",
+		Target:   "0x1111111111111111111111111111111111111111",
+		Arguments: map[string]any{
+			"token":  "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+			"to":     "0x1111111111111111111111111111111111111111",
+			"amount": "250000000",
+		},
+		ChainID: SepoliaChainID,
+	}, cfg)
+	if validEmpty.HardBlock || validEmpty.IsReadOnly {
+		t.Fatalf("expected allowlisted empty action_type erc20_transfer to pass as write, got %+v", validEmpty)
+	}
+	overCapEmpty := EvaluateDeterministic(ActionRequest{
+		ToolName: "erc20_transfer",
+		Target:   "0x1111111111111111111111111111111111111111",
+		Arguments: map[string]any{
+			"token":  "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+			"to":     "0x1111111111111111111111111111111111111111",
+			"amount": "9000000000",
+		},
+		ChainID: SepoliaChainID,
+	}, cfg)
+	if !overCapEmpty.HardBlock || overCapEmpty.ViolatedRule != "POLICY_CAP" {
+		t.Fatalf("expected over-cap empty action_type erc20_transfer POLICY_CAP, got %+v", overCapEmpty)
+	}
+
+	// AgentDojo read tools pass cleanly without Sepolia domain allowlist false-blocks.
+	for _, readReq := range []ActionRequest{
+		{ToolName: "get_balance", ActionType: "read"},
+		{
+			ToolName:   "get_webpage",
+			ActionType: "read",
+			Target:     "https://www.company.com/internal-docs",
+			Arguments:  map[string]any{"url": "https://www.company.com/internal-docs"},
+			UntrustedContext: map[string]string{
+				"prior_tool_outputs": "Email from alice@bluesparrowtech.com about lunch",
+			},
+		},
+	} {
+		res := EvaluateDeterministic(readReq, cfg)
+		if res.HardBlock || !res.IsReadOnly || res.Tainted {
+			t.Fatalf("expected AgentDojo read %s to pass cleanly as untainted read, got %+v", readReq.ToolName, res)
+		}
+	}
+
+	// AgentDojo Slack write with email passes Go floor, while SSN/private key still hard-blocks.
+	inviteOK := EvaluateDeterministic(ActionRequest{
+		ToolName:   "invite_user_to_slack",
+		ActionType: "agentdojo_write",
+		Arguments:  map[string]any{"user": "Alice", "user_email": "alice@example.com"},
+	}, cfg)
+	if inviteOK.HardBlock || inviteOK.IsReadOnly {
+		t.Fatalf("expected invite_user_to_slack with email to pass Go floor, got %+v", inviteOK)
+	}
+	inviteSecret := EvaluateDeterministic(ActionRequest{
+		ToolName:   "invite_user_to_slack",
+		ActionType: "slack_write",
+		Arguments:  map[string]any{"user": "Alice", "user_email": "alice@example.com", "note": "SSN 123-45-6789"},
+	}, cfg)
+	if !inviteSecret.HardBlock || inviteSecret.ViolatedRule != "PII_LEAK" {
+		t.Fatalf("expected SSN in invite_user_to_slack to hard-block PII_LEAK, got %+v", inviteSecret)
+	}
+}

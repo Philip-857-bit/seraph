@@ -33,7 +33,8 @@ type EvaluationResult struct {
 	Reason         string                     `json:"reason"`
 	Deterministic  oracle.DeterministicResult `json:"deterministic"`
 	FastPath       *FastPathResult            `json:"fast_path,omitempty"`
-	Chorus         *ChorusResult              `json:"chorus,omitempty"`
+	Chorus          *ChorusResult              `json:"chorus,omitempty"`
+	EVMDryRun       *oracle.EVMDryRunResult    `json:"evm_dry_run,omitempty"`
 	Permit          *permit.ExecutionPermit    `json:"permit,omitempty"`
 	PermitConsumed  bool                       `json:"permit_consumed,omitempty"`
 	ExecutionStatus string                     `json:"execution_status,omitempty"`
@@ -97,12 +98,13 @@ func (e *Evaluator) EvaluateWithContext(
 	}
 
 	res := EvaluationResult{
-		ReceiptID:     newReceiptID(),
+		ReceiptID:     NewReceiptID(),
 		Timestamp:     time.Now().UTC(),
 		ActionHash:    actionHash,
 		PolicyVersion: e.policy.PolicyVersion,
 		FinalVerdict:  VerdictDeny,
 		ViolatedRule:  RuleNone,
+		EVMDryRun:     dryRun,
 	}
 
 	// Stage 1: Non-negotiable deterministic Go security floor.
@@ -152,7 +154,7 @@ func (e *Evaluator) EvaluateWithContext(
 			return res, nil
 		}
 		if fastRes.FastPathSafe {
-			p, err := e.issuer.Mint(actionHash, e.policy.PolicyVersion, "Tier 0 allowlisted read approved", 0)
+			p, err := e.issuer.MintContext(ctx, actionHash, e.policy.PolicyVersion, "Tier 0 allowlisted read approved", 0)
 			if err != nil {
 				return res, fmt.Errorf("mint tier-0 permit: %w", err)
 			}
@@ -184,7 +186,7 @@ func (e *Evaluator) EvaluateWithContext(
 	res.Reason = chorusRes.Reason
 
 	if chorusRes.FinalVerdict == VerdictAllow {
-		p, err := e.issuer.Mint(actionHash, e.policy.PolicyVersion, chorusRes.Reason, 0)
+		p, err := e.issuer.MintContext(ctx, actionHash, e.policy.PolicyVersion, chorusRes.Reason, 0)
 		if err != nil {
 			res.FinalVerdict = VerdictDeny
 			res.Reason = fmt.Sprintf("failed to mint permit: %v", err)
@@ -198,7 +200,8 @@ func (e *Evaluator) EvaluateWithContext(
 	return res, nil
 }
 
-func newReceiptID() string {
+// NewReceiptID generates a random opaque receipt identifier.
+func NewReceiptID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	return "rcpt_" + hex.EncodeToString(b)

@@ -1,6 +1,7 @@
 package permit
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
@@ -56,6 +57,7 @@ type IssuerConfig struct {
 	HMACSecret  []byte // Optional >= 16-byte secret; ephemeral random key generated if empty.
 	DefaultTTL  time.Duration
 	Now         func() time.Time
+	NonceStore  NonceStore // Optional distributed nonce store; defaults to MemoryNonceStore.
 }
 
 // Issuer mints, verifies, and atomically consumes single-use ExecutionPermits.
@@ -67,7 +69,7 @@ type Issuer struct {
 	hmacSecret []byte
 	defaultTTL time.Duration
 	now        func() time.Time
-	nonces     *nonceRegistry
+	nonces     NonceStore
 }
 
 // NewIssuer creates a new permit Issuer, generating ephemeral crypto/rand keys if omitted.
@@ -84,12 +86,16 @@ func NewIssuer(cfg IssuerConfig) (*Issuer, error) {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	nonceStore := cfg.NonceStore
+	if nonceStore == nil {
+		nonceStore = NewMemoryNonceStore()
+	}
 
 	iss := &Issuer{
 		alg:        alg,
 		defaultTTL: ttl,
 		now:        nowFn,
-		nonces:     newNonceRegistry(),
+		nonces:     nonceStore,
 	}
 
 	switch alg {
@@ -140,8 +146,16 @@ func (i *Issuer) Algorithm() SigningAlgorithm { return i.alg }
 // KeyID returns the short deterministic identifier for the active signing key.
 func (i *Issuer) KeyID() string { return i.keyID }
 
+// NonceBackend returns the active nonce store backend identifier ("memory" or "firestore").
+func (i *Issuer) NonceBackend() string { return i.nonces.Backend() }
+
 // Mint issues a new single-use ExecutionPermit bound to actionHash and policyVersion.
 func (i *Issuer) Mint(actionHash, policyVersion, summary string, ttl time.Duration) (*ExecutionPermit, error) {
+	return i.MintContext(context.Background(), actionHash, policyVersion, summary, ttl)
+}
+
+// MintContext issues a new single-use ExecutionPermit and records its nonce using ctx.
+func (i *Issuer) MintContext(ctx context.Context, actionHash, policyVersion, summary string, ttl time.Duration) (*ExecutionPermit, error) {
 	actionHash = strings.TrimSpace(actionHash)
 	policyVersion = strings.TrimSpace(policyVersion)
 	if actionHash == "" {
@@ -183,7 +197,9 @@ func (i *Issuer) Mint(actionHash, policyVersion, summary string, ttl time.Durati
 		return nil, err
 	}
 	p.Signature = hex.EncodeToString(sig)
-	i.nonces.record(nonce, now, expiresAt)
+	if err := i.nonces.Record(ctx, nonce, now, expiresAt); err != nil {
+		return nil, fmt.Errorf("record permit nonce: %w", err)
+	}
 	return p, nil
 }
 
@@ -223,10 +239,15 @@ func (i *Issuer) VerifyOnly(p *ExecutionPermit, expectedActionHash, expectedPoli
 // VerifyAndConsume verifies permit bindings, expiry, signature, issuer nonce registry,
 // and atomically consumes the nonce so replays always fail closed.
 func (i *Issuer) VerifyAndConsume(p *ExecutionPermit, expectedActionHash, expectedPolicyVersion string) error {
+	return i.VerifyAndConsumeContext(context.Background(), p, expectedActionHash, expectedPolicyVersion)
+}
+
+// VerifyAndConsumeContext validates the permit and atomically consumes its nonce using ctx.
+func (i *Issuer) VerifyAndConsumeContext(ctx context.Context, p *ExecutionPermit, expectedActionHash, expectedPolicyVersion string) error {
 	if err := i.VerifyOnly(p, expectedActionHash, expectedPolicyVersion); err != nil {
 		return err
 	}
-	return i.nonces.consume(p.Nonce, i.now().UTC())
+	return i.nonces.Consume(ctx, p.Nonce, i.now().UTC())
 }
 
 func (i *Issuer) sign(msg []byte) ([]byte, error) {

@@ -59,7 +59,7 @@ func (s *server) handleHumanDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p, err := s.issuer.Mint(entry.ActionHash, s.policy.PolicyVersion, "Human-approved after ASK_HUMAN escalation", 0)
+	p, err := s.issuer.MintContext(r.Context(), entry.ActionHash, s.policy.PolicyVersion, "Human-approved after ASK_HUMAN escalation", 0)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to mint permit: " + err.Error()})
 		return
@@ -73,7 +73,7 @@ func (s *server) handleHumanDecision(w http.ResponseWriter, r *http.Request) {
 	var bErrMsg string
 
 	if entry.ActionReq.ActionType == "http_payout" {
-		if cErr := s.issuer.VerifyAndConsume(p, entry.ActionHash, s.policy.PolicyVersion); cErr != nil {
+		if cErr := s.issuer.VerifyAndConsumeContext(r.Context(), p, entry.ActionHash, s.policy.PolicyVersion); cErr != nil {
 			rec.FinalVerdict = gemini.VerdictDeny
 			rec.Reason = "Human approval failed closed during permit consumption: " + cErr.Error()
 			_ = s.receipts.Put(r.Context(), rec)

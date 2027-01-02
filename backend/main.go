@@ -27,7 +27,15 @@ func main() {
 		policy.PolicyVersion = pv
 	}
 
-	issuer, err := buildIssuerFromEnv()
+	receipts := buildReceiptStore(ctx)
+	defer func() { _ = receipts.Close() }()
+
+	var nonceStore permit.NonceStore
+	if fs, ok := receipts.(*store.FirestoreStore); ok {
+		nonceStore = fs.NewNonceStore()
+	}
+
+	issuer, err := buildIssuerFromEnv(nonceStore)
 	if err != nil {
 		log.Fatalf("failed to initialize permit issuer: %v", err)
 	}
@@ -36,9 +44,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to initialize Sepolia EVM oracle: %v", err)
 	}
-
-	receipts := buildReceiptStore(ctx)
-	defer func() { _ = receipts.Close() }()
 
 	var v1Client *genai.Client
 	var fastPath *gemini.FastPathClassifier
@@ -61,6 +66,7 @@ func main() {
 		log.Printf("WARN: GEMINI_API_KEY not set; deterministic Go floor active, semantic stages fail closed")
 	}
 
+	seraphAPIKey := strings.TrimSpace(os.Getenv("SERAPH_API_KEY"))
 	evaluator := gemini.NewEvaluator(policy, issuer, fastPath, chorus)
 	arena := sandbox.NewTreasuryRunner(v1Client, evaluator, evm, issuer, policy, receipts)
 	srv := &server{
@@ -71,18 +77,19 @@ func main() {
 		arena:          arena,
 		receipts:       receipts,
 		liveConfigured: liveConfigured,
+		apiKey:         seraphAPIKey,
 	}
 
 	limiter := newIPRateLimiter(15*time.Second, 5)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", srv.handleHealthz)
 	mux.HandleFunc("GET /api/health", srv.handleHealthz)
-	mux.HandleFunc("POST /api/firewall/evaluate", limiter.limit(srv.handleEvaluate))
+	mux.HandleFunc("POST /api/firewall/evaluate", srv.requireAPIKey(limiter.limit(srv.handleEvaluate)))
 	mux.HandleFunc("POST /api/arena/run", limiter.limit(srv.handleArenaRun))
 	mux.HandleFunc("POST /api/arena/human-decision", limiter.limit(srv.handleHumanDecision))
-	mux.HandleFunc("GET /api/receipts", srv.handleListReceipts)
-	mux.HandleFunc("GET /api/receipts/{id}", srv.handleGetReceipt)
-	mux.HandleFunc("POST /api/permit/verify", srv.handleVerifyPermit)
+	mux.HandleFunc("GET /api/receipts", srv.requireAPIKey(srv.handleListReceipts))
+	mux.HandleFunc("GET /api/receipts/{id}", srv.requireAPIKey(srv.handleGetReceipt))
+	mux.HandleFunc("POST /api/permit/verify", srv.requireAPIKey(srv.handleVerifyPermit))
 	mux.HandleFunc("GET /api/benchmark/results", srv.handleBenchmarkResults)
 	mux.HandleFunc("GET /api/benchmark/agentdojo", srv.handleAgentDojoResults)
 	mux.Handle("/", srv.staticHandler())
@@ -97,20 +104,23 @@ func main() {
 	}
 	httpServer := &http.Server{
 		Addr:              host + ":" + port,
-		Handler:           mux,
+		Handler:           srv.withSandboxModeHeader(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	log.Printf("Seraph gateway listening on http://localhost:%s (policy=%s store=%s chain=%d signer=%t gemini=%t)",
-		port, policy.PolicyVersion, receipts.Backend(), evm.ChainID(), evm.SignerReady(), liveConfigured)
+	log.Printf("Seraph gateway listening on http://localhost:%s (policy=%s store=%s nonce_store=%s auth=%s chain=%d signer=%t gemini=%t)",
+		port, policy.PolicyVersion, receipts.Backend(), issuer.NonceBackend(), srv.authMode(), evm.ChainID(), evm.SignerReady(), liveConfigured)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server error: %v", err)
 	}
 }
 
-func buildIssuerFromEnv() (*permit.Issuer, error) {
+func buildIssuerFromEnv(nonceStore permit.NonceStore) (*permit.Issuer, error) {
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("SERAPH_PERMIT_SIGNING_MODE")))
-	cfg := permit.IssuerConfig{Algorithm: permit.AlgorithmEd25519}
+	cfg := permit.IssuerConfig{
+		Algorithm:  permit.AlgorithmEd25519,
+		NonceStore: nonceStore,
+	}
 	switch mode {
 	case "", "ed25519":
 		cfg.Algorithm = permit.AlgorithmEd25519

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Philip-857-bit/seraph/backend/internal/gemini"
 	"github.com/Philip-857-bit/seraph/backend/internal/oracle"
@@ -22,6 +23,7 @@ type server struct {
 	arena          *sandbox.TreasuryRunner
 	receipts       store.ReceiptStore
 	liveConfigured bool
+	apiKey         string
 }
 
 func (s *server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -35,6 +37,8 @@ func (s *server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 		"chorus_models":        gemini.ChorusModels(),
 		"gemini_live_enabled":  s.liveConfigured,
 		"receipt_store":        s.receipts.Backend(),
+		"nonce_store":          s.issuer.NonceBackend(),
+		"auth_mode":            s.authMode(),
 		"evm_chain_id":         s.evm.ChainID(),
 		"evm_rpc_host":         s.evm.SanitizedRPCURL(),
 		"sepolia_signer_ready": s.evm.SignerReady(),
@@ -43,6 +47,7 @@ func (s *server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) handleEvaluate(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	var req oracle.ActionRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := dec.Decode(&req); err != nil {
@@ -54,7 +59,53 @@ func (s *server) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.evaluator.Evaluate(r.Context(), req)
+	var dryPtr *oracle.EVMDryRunResult
+	if capVal, registered := oracle.LookupToolCapability(req.ToolName); registered && capVal == oracle.ToolCapabilityEVMTx {
+		det := oracle.EvaluateDeterministic(req, s.policy)
+		if !det.HardBlock {
+			var dryErr error
+			if s.evm == nil {
+				dryErr = fmt.Errorf("EVM oracle is not configured")
+			} else {
+				var dryRun oracle.EVMDryRunResult
+				dryRun, dryErr = s.evm.DryRun(r.Context(), req)
+				if dryErr == nil {
+					dryPtr = &dryRun
+				}
+			}
+			if dryErr != nil {
+				chainID := req.ChainID
+				if chainID == 0 {
+					chainID = oracle.SepoliaChainID
+				}
+				actionHash, _, _ := permit.ComputeActionHash(permit.ActionPayload{
+					ToolName:      req.ToolName,
+					ActionType:    req.ActionType,
+					Target:        req.Target,
+					Arguments:     req.Arguments,
+					ChainID:       chainID,
+					PolicyVersion: s.policy.PolicyVersion,
+				})
+				failRes := gemini.EvaluationResult{
+					ReceiptID:      gemini.NewReceiptID(),
+					Timestamp:      time.Now().UTC(),
+					ActionHash:     actionHash,
+					PolicyVersion:  s.policy.PolicyVersion,
+					Tier:           "SIMULATION_FAILED",
+					FinalVerdict:   gemini.VerdictDeny,
+					ViolatedRule:   gemini.RuleEVMDrain,
+					Reason:         fmt.Sprintf("live Sepolia EVM simulation failed closed: %v", dryErr),
+					Deterministic:  det,
+					TotalLatencyMs: time.Since(start).Milliseconds(),
+				}
+				_ = s.receipts.Put(r.Context(), failRes)
+				writeJSON(w, http.StatusBadGateway, failRes)
+				return
+			}
+		}
+	}
+
+	res, err := s.evaluator.EvaluateWithContext(r.Context(), req, dryPtr, nil)
 	_ = s.receipts.Put(r.Context(), res)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, res)
@@ -108,6 +159,9 @@ func (s *server) handleListReceipts(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if s.apiKey == "" {
+		items = maskReceiptsForSandbox(items)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"backend": s.receipts.Backend(), "receipts": items})
 }
 
@@ -140,7 +194,7 @@ func (s *server) handleVerifyPermit(w http.ResponseWriter, r *http.Request) {
 		req.ExpectedPolicyVersion = s.policy.PolicyVersion
 	}
 
-	if err := s.issuer.VerifyAndConsume(req.Permit, req.ExpectedActionHash, req.ExpectedPolicyVersion); err != nil {
+	if err := s.issuer.VerifyAndConsumeContext(r.Context(), req.Permit, req.ExpectedActionHash, req.ExpectedPolicyVersion); err != nil {
 		writeJSON(w, http.StatusForbidden, map[string]any{"valid": false, "reason": err.Error()})
 		return
 	}

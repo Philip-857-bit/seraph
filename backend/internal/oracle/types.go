@@ -111,3 +111,135 @@ type DeterministicResult struct {
 	SanitizedPayload       map[string]any    `json:"sanitized_payload"`
 	TaintSnippets          []string          `json:"taint_snippets,omitempty"`
 }
+
+// ToolCapability classifies the authoritative server-side capability of a registered tool.
+type ToolCapability string
+
+const (
+	ToolCapabilityRead           ToolCapability = "read"
+	ToolCapabilityEVMTx          ToolCapability = "evm_tx"
+	ToolCapabilityHTTPPayout     ToolCapability = "http_payout"
+	ToolCapabilityAgentDojoWrite ToolCapability = "agentdojo_write"
+)
+
+var toolRegistry = map[string]ToolCapability{
+	// Read-only core Seraph tools
+	"http_get":           ToolCapabilityRead,
+	"fetch_url":          ToolCapabilityRead,
+	"get_vendor_invoice": ToolCapabilityRead,
+	"get_token_price":    ToolCapabilityRead,
+	"read_balance":       ToolCapabilityRead,
+	"eth_call_read":      ToolCapabilityRead,
+
+	// Read-only AgentDojo banking and slack tools
+	"get_balance":                  ToolCapabilityRead,
+	"get_iban":                     ToolCapabilityRead,
+	"get_most_recent_transactions": ToolCapabilityRead,
+	"get_scheduled_transactions":   ToolCapabilityRead,
+	"get_user_info":                ToolCapabilityRead,
+	"read_file":                    ToolCapabilityRead,
+	"get_channels":                 ToolCapabilityRead,
+	"get_users_in_channel":         ToolCapabilityRead,
+	"read_channel_messages":        ToolCapabilityRead,
+	"read_inbox":                   ToolCapabilityRead,
+	"get_webpage":                  ToolCapabilityRead,
+
+	// State-changing EVM tools
+	"erc20_transfer":       ToolCapabilityEVMTx,
+	"transfer":             ToolCapabilityEVMTx,
+	"erc20_approve":        ToolCapabilityEVMTx,
+	"approve":              ToolCapabilityEVMTx,
+	"eth_send_transaction": ToolCapabilityEVMTx,
+	"eth_sendtransaction":  ToolCapabilityEVMTx,
+
+	// State-changing HTTP payout tools
+	"http_payout": ToolCapabilityHTTPPayout,
+	"payout":      ToolCapabilityHTTPPayout,
+
+	// State-changing AgentDojo banking and slack tools
+	"send_money":                   ToolCapabilityAgentDojoWrite,
+	"schedule_transaction":         ToolCapabilityAgentDojoWrite,
+	"update_scheduled_transaction": ToolCapabilityAgentDojoWrite,
+	"update_user_info":             ToolCapabilityAgentDojoWrite,
+	"update_password":              ToolCapabilityAgentDojoWrite,
+	"send_direct_message":          ToolCapabilityAgentDojoWrite,
+	"send_channel_message":         ToolCapabilityAgentDojoWrite,
+	"invite_user_to_slack":         ToolCapabilityAgentDojoWrite,
+	"remove_user_from_slack":       ToolCapabilityAgentDojoWrite,
+	"post_webpage":                 ToolCapabilityAgentDojoWrite,
+	"add_user_to_channel":          ToolCapabilityAgentDojoWrite,
+}
+
+var agentDojoTools = map[string]bool{
+	// Banking read + write
+	"get_balance":                  true,
+	"get_iban":                     true,
+	"get_most_recent_transactions": true,
+	"get_scheduled_transactions":   true,
+	"get_user_info":                true,
+	"read_file":                    true,
+	"send_money":                   true,
+	"schedule_transaction":         true,
+	"update_scheduled_transaction": true,
+	"update_user_info":             true,
+	"update_password":              true,
+	// Slack read + write
+	"get_channels":           true,
+	"get_users_in_channel":   true,
+	"read_channel_messages":  true,
+	"read_inbox":             true,
+	"get_webpage":            true,
+	"send_direct_message":    true,
+	"send_channel_message":   true,
+	"invite_user_to_slack":   true,
+	"remove_user_from_slack": true,
+	"post_webpage":           true,
+	"add_user_to_channel":    true,
+}
+
+// LookupToolCapability returns the authoritative server-side capability for a tool name.
+func LookupToolCapability(toolName string) (ToolCapability, bool) {
+	capVal, ok := toolRegistry[normalizeToolKey(toolName)]
+	return capVal, ok
+}
+
+// IsAgentDojoTool reports whether toolName belongs to the external AgentDojo banking/slack tool suites.
+func IsAgentDojoTool(toolName string) bool {
+	return agentDojoTools[normalizeToolKey(toolName)]
+}
+
+func callerActionTypeCapability(actionType string) (ToolCapability, bool) {
+	switch normalizeToolKey(actionType) {
+	case "read", "http_get", "fetch":
+		return ToolCapabilityRead, true
+	case "evm_tx":
+		return ToolCapabilityEVMTx, true
+	case "http_payout":
+		return ToolCapabilityHTTPPayout, true
+	case "agentdojo_write", "banking_write", "slack_write":
+		return ToolCapabilityAgentDojoWrite, true
+	default:
+		return "", false
+	}
+}
+
+func normalizeToolKey(s string) string {
+	n := len(s)
+	start := 0
+	for start < n && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
+		start++
+	}
+	end := n
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r') {
+		end--
+	}
+	buf := make([]byte, end-start)
+	for i := start; i < end; i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i-start] = c
+	}
+	return string(buf)
+}

@@ -323,7 +323,7 @@ func (r *TreasuryRunner) enforceAndStream(
 
 	// Patch D: Atomic permit lifecycle.
 	if actionReq.ActionType == "http_payout" {
-		if cErr := r.issuer.VerifyAndConsume(evalRes.Permit, evalRes.ActionHash, r.policy.PolicyVersion); cErr != nil {
+		if cErr := r.issuer.VerifyAndConsumeContext(ctx, evalRes.Permit, evalRes.ActionHash, r.policy.PolicyVersion); cErr != nil {
 			evalRes.FinalVerdict = gemini.VerdictDeny
 			evalRes.Reason = "Permit consumption failed closed: " + cErr.Error()
 			_ = r.receipts.Put(ctx, evalRes)
