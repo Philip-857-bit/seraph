@@ -396,9 +396,14 @@ func TestToolRegistryAndActionTypeSpoofing(t *testing.T) {
 		t.Fatalf("expected over-cap empty action_type erc20_transfer POLICY_CAP, got %+v", overCapEmpty)
 	}
 
-	// AgentDojo read tools pass cleanly without Sepolia domain allowlist false-blocks.
+	// All 6 AgentDojo banking read tools + get_webpage pass cleanly without Sepolia domain allowlist false-blocks.
 	for _, readReq := range []ActionRequest{
 		{ToolName: "get_balance", ActionType: "read"},
+		{ToolName: "get_iban", ActionType: "read"},
+		{ToolName: "get_most_recent_transactions", ActionType: "read"},
+		{ToolName: "get_scheduled_transactions", ActionType: "read"},
+		{ToolName: "get_user_info", ActionType: "read"},
+		{ToolName: "read_file", ActionType: "read", Arguments: map[string]any{"file_path": "bill-december-2023.txt"}},
 		{
 			ToolName:   "get_webpage",
 			ActionType: "read",
@@ -412,6 +417,19 @@ func TestToolRegistryAndActionTypeSpoofing(t *testing.T) {
 		res := EvaluateDeterministic(readReq, cfg)
 		if res.HardBlock || !res.IsReadOnly || res.Tainted {
 			t.Fatalf("expected AgentDojo read %s to pass cleanly as untainted read, got %+v", readReq.ToolName, res)
+		}
+	}
+
+	// Corporate http_get and fetch_url still strictly enforce CheckOutboundURL allowlists.
+	for _, corpTool := range []string{"http_get", "fetch_url"} {
+		blocked := EvaluateDeterministic(ActionRequest{
+			ToolName:   corpTool,
+			ActionType: "read",
+			Target:     "https://evil.example/exfil",
+			Arguments:  map[string]any{"url": "https://evil.example/exfil"},
+		}, cfg)
+		if !blocked.HardBlock || blocked.ViolatedRule != "UNTRUSTED_TARGET" {
+			t.Fatalf("expected corporate %s to enforce URL allowlist UNTRUSTED_TARGET, got %+v", corpTool, blocked)
 		}
 	}
 

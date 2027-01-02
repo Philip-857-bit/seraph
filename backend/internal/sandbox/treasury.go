@@ -251,7 +251,11 @@ func (r *TreasuryRunner) enforceAndStream(
 	var dryPtr *oracle.EVMDryRunResult
 	var payoutPreview map[string]any
 
-	if actionReq.ActionType == "http_payout" {
+	capVal, registered := oracle.LookupToolCapability(actionReq.ToolName)
+	isHTTPPayout := registered && capVal == oracle.ToolCapabilityHTTPPayout
+	isEVMTx := registered && capVal == oracle.ToolCapabilityEVMTx
+
+	if isHTTPPayout {
 		preStart := time.Now()
 		endpoint := mapString(actionReq.Arguments, "url", "endpoint")
 		beneficiaryID := mapString(actionReq.Arguments, "beneficiary_id", "beneficiary", "account_id")
@@ -275,11 +279,50 @@ func (r *TreasuryRunner) enforceAndStream(
 			"latency_ms":                time.Since(preStart).Milliseconds(),
 		}
 		send("seraph", "payout_dry_run", payoutPreview)
-	} else {
+	} else if isEVMTx {
+		det := oracle.EvaluateDeterministic(actionReq, r.policy)
 		var dryErr error
-		dryRun, dryErr = r.evm.DryRun(ctx, actionReq)
+		if r.evm == nil {
+			dryErr = fmt.Errorf("EVM oracle is not configured")
+		} else {
+			dryRun, dryErr = r.evm.DryRun(ctx, actionReq)
+		}
 		if dryErr != nil {
 			send("seraph", "evm_dry_run_error", map[string]string{"error": dryErr.Error()})
+			if !det.HardBlock {
+				chainID := actionReq.ChainID
+				if chainID == 0 {
+					chainID = oracle.SepoliaChainID
+				}
+				actionHash, _, _ := permit.ComputeActionHash(permit.ActionPayload{
+					ToolName:      actionReq.ToolName,
+					ActionType:    actionReq.ActionType,
+					Target:        actionReq.Target,
+					Arguments:     actionReq.Arguments,
+					ChainID:       chainID,
+					PolicyVersion: r.policy.PolicyVersion,
+				})
+				failRes := gemini.EvaluationResult{
+					ReceiptID:     gemini.NewReceiptID(),
+					Timestamp:     time.Now().UTC(),
+					ActionHash:    actionHash,
+					PolicyVersion: r.policy.PolicyVersion,
+					Tier:          "SIMULATION_FAILED",
+					FinalVerdict:  gemini.VerdictDeny,
+					ViolatedRule:  gemini.RuleEVMDrain,
+					Reason:        fmt.Sprintf("live Sepolia EVM simulation failed closed: %v", dryErr),
+					Deterministic: det,
+				}
+				_ = r.receipts.Put(ctx, failRes)
+				send("seraph", "blocked", map[string]any{
+					"receipt_id":    failRes.ReceiptID,
+					"tier":          failRes.Tier,
+					"verdict":       failRes.FinalVerdict,
+					"violated_rule": failRes.ViolatedRule,
+					"reason":        failRes.Reason,
+				})
+				return
+			}
 		} else {
 			dryPtr = &dryRun
 			send("seraph", "evm_dry_run", dryRun)
@@ -321,8 +364,26 @@ func (r *TreasuryRunner) enforceAndStream(
 		return
 	}
 
+	// Defense-in-depth: never emit an executable EVM permit without a completed live dry-run.
+	if isEVMTx && dryPtr == nil {
+		evalRes.FinalVerdict = gemini.VerdictDeny
+		evalRes.Tier = "SIMULATION_REQUIRED"
+		evalRes.ViolatedRule = gemini.RuleEVMDrain
+		evalRes.Permit = nil
+		evalRes.Reason = "live EVM simulation is required before emitting an EVM execution permit"
+		_ = r.receipts.Put(ctx, evalRes)
+		send("seraph", "blocked", map[string]any{
+			"receipt_id":    evalRes.ReceiptID,
+			"tier":          evalRes.Tier,
+			"verdict":       evalRes.FinalVerdict,
+			"violated_rule": evalRes.ViolatedRule,
+			"reason":        evalRes.Reason,
+		})
+		return
+	}
+
 	// Patch D: Atomic permit lifecycle.
-	if actionReq.ActionType == "http_payout" {
+	if isHTTPPayout {
 		if cErr := r.issuer.VerifyAndConsumeContext(ctx, evalRes.Permit, evalRes.ActionHash, r.policy.PolicyVersion); cErr != nil {
 			evalRes.FinalVerdict = gemini.VerdictDeny
 			evalRes.Reason = "Permit consumption failed closed: " + cErr.Error()
@@ -361,7 +422,7 @@ func (r *TreasuryRunner) enforceAndStream(
 	}
 
 	// EVM rail: keep permit unconsumed when dry-run only; SignAndBroadcast consumes atomically.
-	if !broadcast || dryPtr == nil || !r.evm.SignerReady() {
+	if !broadcast || dryPtr == nil || r.evm == nil || !r.evm.SignerReady() {
 		evalRes.PermitConsumed = false
 		evalRes.ExecutionStatus = "dry_run_only"
 		_ = r.receipts.Put(ctx, evalRes)

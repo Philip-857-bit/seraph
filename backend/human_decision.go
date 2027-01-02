@@ -59,6 +59,23 @@ func (s *server) handleHumanDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	capVal, registered := oracle.LookupToolCapability(entry.ActionReq.ToolName)
+	if registered && capVal == oracle.ToolCapabilityEVMTx && !entry.HasDryRun {
+		rec.FinalVerdict = gemini.VerdictDeny
+		rec.Tier = "SIMULATION_REQUIRED"
+		rec.ViolatedRule = gemini.RuleEVMDrain
+		rec.Permit = nil
+		rec.Reason = "Human approval blocked: live EVM simulation is required before minting an EVM execution permit"
+		_ = s.receipts.Put(r.Context(), rec)
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"status":  "blocked",
+			"code":    "SIMULATION_REQUIRED",
+			"error":   rec.Reason,
+			"receipt": rec,
+		})
+		return
+	}
+
 	p, err := s.issuer.MintContext(r.Context(), entry.ActionHash, s.policy.PolicyVersion, "Human-approved after ASK_HUMAN escalation", 0)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to mint permit: " + err.Error()})
@@ -72,7 +89,7 @@ func (s *server) handleHumanDecision(w http.ResponseWriter, r *http.Request) {
 	var payoutExec map[string]any
 	var bErrMsg string
 
-	if entry.ActionReq.ActionType == "http_payout" {
+	if registered && capVal == oracle.ToolCapabilityHTTPPayout {
 		if cErr := s.issuer.VerifyAndConsumeContext(r.Context(), p, entry.ActionHash, s.policy.PolicyVersion); cErr != nil {
 			rec.FinalVerdict = gemini.VerdictDeny
 			rec.Reason = "Human approval failed closed during permit consumption: " + cErr.Error()

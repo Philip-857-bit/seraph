@@ -86,7 +86,7 @@ func main() {
 	mux.HandleFunc("GET /api/health", srv.handleHealthz)
 	mux.HandleFunc("POST /api/firewall/evaluate", srv.requireAPIKey(limiter.limit(srv.handleEvaluate)))
 	mux.HandleFunc("POST /api/arena/run", limiter.limit(srv.handleArenaRun))
-	mux.HandleFunc("POST /api/arena/human-decision", limiter.limit(srv.handleHumanDecision))
+	mux.HandleFunc("POST /api/arena/human-decision", srv.requireAPIKey(limiter.limit(srv.handleHumanDecision)))
 	mux.HandleFunc("GET /api/receipts", srv.requireAPIKey(srv.handleListReceipts))
 	mux.HandleFunc("GET /api/receipts/{id}", srv.requireAPIKey(srv.handleGetReceipt))
 	mux.HandleFunc("POST /api/permit/verify", srv.requireAPIKey(srv.handleVerifyPermit))

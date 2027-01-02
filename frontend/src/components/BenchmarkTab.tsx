@@ -210,6 +210,11 @@ export function BenchmarkTab() {
             {results?.suite_name
               ? `${results.suite_name} — 6-way live evaluation comparing Ultra-Budget Seraph against unprotected frontier and budget models.`
               : '6-way live evaluation comparing Ultra-Budget Seraph against unprotected frontier and budget models.'}
+            {results?.generated_at && (
+              <span className="ml-1.5 font-mono text-[11px] text-[var(--color-muted)]">
+                · Updated {results.generated_at}
+              </span>
+            )}
           </p>
         </div>
 
@@ -519,6 +524,14 @@ export function BenchmarkTab() {
                   <span className="font-mono">{agentDojo.attack}</span> · model{' '}
                   <span className="font-mono">{agentDojo.model}</span> · suite{' '}
                   <span className="font-mono">{agentDojo.benchmark_version}</span>
+                  {agentDojo.generated_at && (
+                    <span className="ml-1.5 font-mono text-[11px] text-[var(--color-muted)]">
+                      · Updated {agentDojo.generated_at}
+                    </span>
+                  )}
+                </p>
+                <p className="mt-1 max-w-[70ch] text-[11px] text-[var(--color-muted)]">
+                  Focused on high-consequence financial rails (<span className="font-mono">banking</span>) rather than casual chat workflows (e.g., <span className="font-mono">slack</span>).
                 </p>
               </div>
               <span className="rounded-md border border-[var(--color-border-control)] bg-[var(--color-inset)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)] tabular-nums">

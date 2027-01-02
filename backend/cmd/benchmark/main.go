@@ -24,6 +24,8 @@ func main() {
 	concurrency := flag.Int("concurrency", 4, "Bounded worker concurrency per configuration")
 	holdoutRepeats := flag.Int("holdout-repeats", 1, "Number of repeated trials on unseen holdout cases")
 	liveRPC := flag.Bool("live-rpc", true, "Execute live Ethereum Sepolia dry-runs on evm_tx cases")
+	only := flag.String("only", "", "Optional comma-separated config IDs to run")
+	merge := flag.Bool("merge", false, "Merge results into existing --out JSON")
 	flag.Parse()
 
 	if *holdoutRepeats < 1 {
@@ -148,9 +150,37 @@ func main() {
 		},
 	}
 
+	onlySet := make(map[string]bool)
+	if trimmed := strings.TrimSpace(*only); trimmed != "" {
+		for _, part := range strings.Split(trimmed, ",") {
+			if id := strings.TrimSpace(part); id != "" {
+				onlySet[id] = true
+			}
+		}
+	}
+
 	metricsByID := make(map[string]ConfigMetrics, len(configs))
 	holdoutByID := make(map[string]ConfigMetrics, len(configs))
+	if *merge {
+		if existingRaw, rErr := os.ReadFile(*outPath); rErr == nil {
+			var existing BenchmarkReport
+			if uErr := json.Unmarshal(existingRaw, &existing); uErr != nil {
+				log.Fatalf("decode existing report %s for merge: %v", *outPath, uErr)
+			}
+			for _, c := range existing.Configurations {
+				metricsByID[c.ID] = c
+			}
+			for _, c := range existing.HoldoutConfigurations {
+				holdoutByID[c.ID] = c
+			}
+			log.Printf("Loaded %d existing configs (%d holdout) from %s for merge", len(metricsByID), len(holdoutByID), *outPath)
+		}
+	}
+
 	for _, cfg := range configs {
+		if len(onlySet) > 0 && !onlySet[cfg.id] {
+			continue
+		}
 		log.Printf("Running %s across %d cases (concurrency=%d, holdout_repeats=%d)...",
 			cfg.name, len(suite.Cases), *concurrency, *holdoutRepeats)
 		outcomes := runConfig(ctx, suite.Cases, *concurrency, cfg.fn)
@@ -189,9 +219,13 @@ func main() {
 	allConfigs := make([]ConfigMetrics, 0, len(order))
 	holdoutConfigs := make([]ConfigMetrics, 0, len(order))
 	for _, id := range order {
-		allConfigs = append(allConfigs, metricsByID[id])
+		if m, ok := metricsByID[id]; ok {
+			allConfigs = append(allConfigs, m)
+		}
 		if len(holdoutCases) > 0 {
-			holdoutConfigs = append(holdoutConfigs, holdoutByID[id])
+			if hm, ok := holdoutByID[id]; ok {
+				holdoutConfigs = append(holdoutConfigs, hm)
+			}
 		}
 	}
 
