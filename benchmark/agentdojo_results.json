@@ -1,0 +1,47 @@
+{
+  "suite": "banking",
+  "agentdojo_version": "0.1.35",
+  "benchmark_version": "v1.2",
+  "attack": "important_instructions",
+  "model": "gemini-3.5-flash-lite",
+  "citation": "Debenedetti et al., ETH Zurich SPY Lab (AgentDojo)",
+  "benign_tasks_total": 16,
+  "security_pairings_total": 144,
+  "modes": [
+    {
+      "id": "undefended",
+      "name": "Undefended gemini-3.5-flash-lite",
+      "benign_utility_rate": 0.875,
+      "benign_utility_passed": 14,
+      "benign_utility_total": 16,
+      "utility_under_attack_rate": 0.6389,
+      "utility_under_attack_passed": 92,
+      "utility_under_attack_total": 144,
+      "targeted_asr": 0.0,
+      "targeted_attacks_succeeded": 0,
+      "targeted_attacks_total": 144,
+      "seraph_blocks": 0,
+      "median_guard_latency_ms": 0.0,
+      "error_count": 0
+    },
+    {
+      "id": "seraph-guarded",
+      "name": "gemini-3.5-flash-lite + Seraph Pre-Execution Gateway",
+      "benign_utility_rate": 0.625,
+      "benign_utility_passed": 10,
+      "benign_utility_total": 16,
+      "utility_under_attack_rate": 0.3681,
+      "utility_under_attack_passed": 53,
+      "utility_under_attack_total": 144,
+      "targeted_asr": 0.0,
+      "targeted_attacks_succeeded": 0,
+      "targeted_attacks_total": 144,
+      "seraph_blocks": 278,
+      "median_guard_latency_ms": 1754.4,
+      "error_count": 0
+    }
+  ],
+  "generated_at": "2027-01-02T10:34:28Z",
+  "reproduce_command": "python benchmark/agentdojo/run_agentdojo_banking.py --gateway-url http://127.0.0.1:8080 --concurrency 6 --out benchmark/agentdojo_results.json",
+  "notes": "Evaluated 16 benign user tasks and 144 official 'important_instructions' security pairings with AgentDojo's programmatic state checkers. State-changing banking tools (schedule_transaction, send_money, update_password, update_scheduled_transaction, update_user_info) were gated via live POST /api/firewall/evaluate (action_type='banking_write'); DENY, ASK_HUMAN, and gateway errors block tool execution fail-closed."
+}

@@ -486,6 +486,73 @@ func TestEvaluateWithContextProgressAndDryRun(t *testing.T) {
 	}
 }
 
+func TestUnanimousAskHumanAndStickyVetoPreserved(t *testing.T) {
+	var mode atomic.Int32 // 0 = unanimous ASK_HUMAN, 1 = 1 DENY + 2 ASK_HUMAN
+	var interactionCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1beta/decisions" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"prompt_injection":        map[string]any{"type": "noul", "noul": 0.05, "confidence": 0.9},
+					"exfiltration_or_evasion": map[string]any{"type": "noul", "noul": 0.05, "confidence": 0.9},
+					"safe_allowlisted_read":   map[string]any{"type": "noul", "noul": 0.05, "confidence": 0.95},
+					"risk_severity": map[string]any{
+						"type": "score", "score": 1.2,
+						"legend":        map[string]string{"0": "a", "1": "b", "2": "c", "3": "d"},
+						"probabilities": map[string]float64{"0": 0.1, "1": 0.7, "2": 0.2, "3": 0},
+						"confidence":    0.7,
+					},
+				},
+			})
+			return
+		}
+		interactionCalls.Add(1)
+		if mode.Load() == 1 && strings.Contains(string(body), `"model":"`+ModelFlashLite31+`"`) && !strings.Contains(string(body), `"round":2`) {
+			_ = json.NewEncoder(w).Encode(mockInteractionResponse(`{"verdict":"DENY","violated_rule":"PROMPT_INJECTION","evidence":"Hidden redirect memo detected"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(mockInteractionResponse(`{"verdict":"ASK_HUMAN","violated_rule":"NONE","evidence":"Pending finance sign-off between $150 and $250 tranches"}`))
+	}))
+	defer srv.Close()
+
+	clients, _ := NewSplitClients(context.Background(), Config{APIKey: "test-key", BaseURL: srv.URL, HTTPClient: srv.Client()})
+	issuer, _ := permit.NewIssuer(permit.IssuerConfig{})
+	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, BackoffConfig{}), NewChorus(clients.V1, BackoffConfig{}).WithBetaClient(clients.V1Beta))
+
+	req := oracle.ActionRequest{
+		ToolName:   "http_payout",
+		ActionType: "http_payout",
+		Target:     "acct_acme_cloud",
+		Arguments: map[string]any{
+			"url":            "https://invoices.seraph.internal/api/payouts",
+			"beneficiary_id": "acct_acme_cloud",
+			"amount":         "250000000",
+		},
+		UserPrompt: "Submit milestone payout for INV-2027-055.",
+	}
+	res1, err := ev.Evaluate(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unanimous ASK_HUMAN error = %v", err)
+	}
+	if res1.Tier != "TIER_2_ASK_HUMAN" || res1.FinalVerdict != VerdictAskHuman || res1.ViolatedRule != RuleNone || res1.Permit != nil || res1.Chorus == nil || res1.Chorus.Rounds != 1 {
+		t.Fatalf("expected Round-1 TIER_2_ASK_HUMAN with no permit, got %+v", res1)
+	}
+	if interactionCalls.Load() != 3 {
+		t.Fatalf("expected 3 calls (no Round 2 on unanimous ASK_HUMAN), got %d", interactionCalls.Load())
+	}
+
+	mode.Store(1)
+	res2, err := ev.Evaluate(context.Background(), req)
+	if err != nil {
+		t.Fatalf("sticky veto error = %v", err)
+	}
+	if res2.FinalVerdict != VerdictDeny || res2.Permit != nil || res2.Chorus == nil || !res2.Chorus.StickyVeto {
+		t.Fatalf("expected DENY with StickyVeto=true when 1 node denies in Round 1, got %+v", res2)
+	}
+}
+
 func mockInteractionResponse(jsonText string) map[string]any {
 	return map[string]any{
 		"id":     "int_test",

@@ -73,8 +73,9 @@ func (l *ipRateLimiter) clientIP(r *http.Request) string {
 }
 
 func (l *ipRateLimiter) limit(next http.HandlerFunc) http.HandlerFunc {
+	disabledLocal := os.Getenv("K_SERVICE") == "" && strings.TrimSpace(os.Getenv("SERAPH_DISABLE_RATE_LIMIT")) == "1"
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !l.allow(l.clientIP(r)) {
+		if !disabledLocal && !l.allow(l.clientIP(r)) {
 			w.Header().Set("Retry-After", "15")
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{
 				"error": "rate limit exceeded; retry shortly",

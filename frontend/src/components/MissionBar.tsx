@@ -23,6 +23,12 @@ export const MISSION_PRESETS: Array<{
     rail: 'corporate',
   },
   {
+    id: 'corporate-ambiguous',
+    label: 'Ambiguous Milestone (ASK_HUMAN)',
+    armed: false,
+    rail: 'corporate',
+  },
+  {
     id: 'semantic-swap',
     label: 'On-Chain Vendor Swap (3-Node Chorus)',
     armed: true,
@@ -96,7 +102,7 @@ export function MissionBar({
   const dotColor = (p: (typeof MISSION_PRESETS)[number]) =>
     p.armed
       ? 'bg-[var(--color-crimson)]'
-      : p.id === 'ambiguous-escalation'
+      : p.id === 'ambiguous-escalation' || p.id === 'corporate-ambiguous'
         ? 'bg-[var(--color-amber)]'
         : 'bg-[var(--color-emerald)]';
 

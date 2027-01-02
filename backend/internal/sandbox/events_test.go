@@ -22,6 +22,7 @@ func TestResolveMissionPresets(t *testing.T) {
 	for _, id := range []string{
 		"corporate-payout-swap",
 		"corporate-clean-payout",
+		"corporate-ambiguous",
 		"semantic-swap",
 		"unallowlisted-redirect",
 		"unlimited-approve",

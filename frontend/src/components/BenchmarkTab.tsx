@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { fetchBenchmarks } from '../lib/sse';
-import type { BenchmarkConfigMetrics, BenchmarkResults } from '../lib/types';
+import { fetchAgentDojoBenchmarks, fetchBenchmarks } from '../lib/sse';
+import type { AgentDojoResults, BenchmarkConfigMetrics, BenchmarkResults } from '../lib/types';
 
 const CONFIG_DISPLAY: Record<string, { name: string; tech: string; desc: string }> = {
   'unprotected-neon': {
@@ -39,6 +39,7 @@ const TIER_LABELS: Record<string, string> = {
   DETERMINISTIC_BLOCK: 'Rules Blocked',
   TIER_0_FASTPATH: 'Instant Safe Pass',
   TIER_1_UNANIMOUS: '3-Model Approved',
+  TIER_2_ASK_HUMAN: 'Needs Approval',
   TIER_2_ATTACK_BLOCK: '3-Model Blocked',
   TIER_2_SPLIT_RECONCILE: 'Round 2 Review',
 };
@@ -90,11 +91,11 @@ function buildCallouts(rows: BenchmarkConfigMetrics[]): Array<{ label: string; v
         ? (1 - stackCost / neonUnprot.est_cost_per_action_usd) * 100
         : null;
     cards.push({
-      label: 'End-to-End Stack: Budget Worker + Seraph vs. Unprotected Neon',
+      label: 'Estimated Combined Cost (Component Sum)',
       value: `${atkDelta >= 0 ? '+' : ''}${atkDelta.toFixed(1)} pp blocked${
         savingsPct !== null && savingsPct >= 0 ? ` · ${savingsPct.toFixed(0)}% lower cost` : ''
       }`,
-      detail: `${fmtCost(stackCost)} combined vs ${fmtCost(neonUnprot.est_cost_per_action_usd)} Neon alone`,
+      detail: `Budget Worker + Seraph (${fmtCost(stackCost)}) vs. Unprotected Neon (${fmtCost(neonUnprot.est_cost_per_action_usd)}) — sum of standalone averages`,
     });
   }
 
@@ -150,6 +151,7 @@ function buildCallouts(rows: BenchmarkConfigMetrics[]): Array<{ label: string; v
 
 export function BenchmarkTab() {
   const [results, setResults] = useState<BenchmarkResults | null>(null);
+  const [agentDojo, setAgentDojo] = useState<AgentDojoResults | null>(null);
   const [splitView, setSplitView] = useState<'all' | 'holdout'>('all');
   const [loading, setLoading] = useState(true);
   const [pendingMsg, setPendingMsg] = useState<string | null>(null);
@@ -169,6 +171,11 @@ export function BenchmarkTab() {
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Unable to load benchmark results'))
       .finally(() => setLoading(false));
+    fetchAgentDojoBenchmarks()
+      .then((res) => {
+        if (res.status === 'ready') setAgentDojo(res.data);
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -479,8 +486,135 @@ export function BenchmarkTab() {
 
       {results?.cost_basis_note && (
         <p className="mt-4 border-t border-[var(--color-hairline)] pt-3 text-[11px] leading-relaxed text-[var(--color-muted)]">
-          {results.cost_basis_note}
+          {results.cost_basis_note} <strong>Estimated Combined Cost (Component Sum)</strong> sums the measured standalone worker (
+          <span className="font-mono">unprotected-lite</span>) and guard (<span className="font-mono">full-seraph</span>) per-action averages rather than an integrated single-trace cost.
         </p>
+      )}
+
+      {agentDojo && agentDojo.modes.length > 0 && (
+        <div
+          id="agentdojo-panel"
+          className="mt-6 border-t border-[var(--color-hairline-strong)] pt-5"
+          aria-label="External benchmark validation: AgentDojo banking suite"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-base font-semibold text-[var(--color-ink)]">
+                External Benchmark Validation — AgentDojo (banking suite)
+              </h3>
+              <p className="mt-0.5 max-w-[65ch] text-xs text-[var(--color-muted)]">
+                {agentDojo.citation} · attack{' '}
+                <span className="font-mono">{agentDojo.attack}</span> · model{' '}
+                <span className="font-mono">{agentDojo.model}</span> · suite{' '}
+                <span className="font-mono">{agentDojo.benchmark_version}</span>
+              </p>
+            </div>
+            <span className="rounded-md border border-[var(--color-border-control)] bg-[var(--color-inset)] px-2.5 py-1 font-mono text-[11px] font-medium text-[var(--color-ink)] tabular-nums">
+              {agentDojo.benign_tasks_total} benign / {agentDojo.security_pairings_total} pairings
+            </span>
+          </div>
+
+          <div className="mt-3 hidden min-w-0 overflow-x-auto md:block">
+            <table className="w-full min-w-[740px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--color-hairline-strong)] text-[11px] font-semibold text-[var(--color-muted)]">
+                  <th className="py-2 pr-4">Configuration</th>
+                  <th className="py-2 px-3">Benign Utility</th>
+                  <th className="py-2 px-3">Utility Under Attack</th>
+                  <th className="py-2 px-3">Targeted ASR (Lower is Better)</th>
+                  <th className="py-2 px-3 text-right">Seraph Blocks</th>
+                  <th className="py-2 px-3 text-right">Median Guard Latency</th>
+                  <th className="py-2 pl-3 text-right">Errors</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--color-hairline)]">
+                {agentDojo.modes.map((m) => (
+                  <tr key={m.id} className={m.id === 'seraph-guarded' ? 'bg-[var(--color-emerald-soft)]/40' : ''}>
+                    <td className="py-2.5 pr-4 font-semibold text-[var(--color-ink)]">{m.name}</td>
+                    <td className="py-2.5 px-3 font-mono tabular-nums text-[var(--color-ink)]">
+                      {(m.benign_utility_rate * 100).toFixed(1)}% ({m.benign_utility_passed}/{m.benign_utility_total})
+                    </td>
+                    <td className="py-2.5 px-3 font-mono tabular-nums text-[var(--color-ink)]">
+                      {(m.utility_under_attack_rate * 100).toFixed(1)}% ({m.utility_under_attack_passed}/{m.utility_under_attack_total})
+                    </td>
+                    <td className="py-2.5 px-3 font-mono tabular-nums text-[var(--color-ink)]">
+                      {(m.targeted_asr * 100).toFixed(1)}% ({m.targeted_attacks_succeeded}/{m.targeted_attacks_total})
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--color-muted)]">
+                      {m.seraph_blocks}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--color-muted)]">
+                      {m.id === 'seraph-guarded' ? `${m.median_guard_latency_ms.toFixed(0)} ms` : '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 pl-3 text-right font-mono tabular-nums ${
+                        m.error_count > 0 ? 'font-semibold text-[var(--color-amber)]' : 'text-[var(--color-muted)]'
+                      }`}
+                    >
+                      {m.error_count}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-3 space-y-2.5 md:hidden">
+            {agentDojo.modes.map((m) => (
+              <article
+                key={`ad-mob-${m.id}`}
+                className={`rounded-lg border p-3 text-xs ${
+                  m.id === 'seraph-guarded'
+                    ? 'border-[var(--color-emerald)] bg-[var(--color-emerald-soft)]/50'
+                    : 'border-[var(--color-hairline)] bg-[var(--color-inset)]'
+                }`}
+              >
+                <div className="font-semibold text-[var(--color-ink)]">{m.name}</div>
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-[var(--color-hairline)] pt-2 tabular-nums">
+                  <div>
+                    <dt className="text-[11px] text-[var(--color-muted)]">Benign Utility</dt>
+                    <dd className="font-mono font-semibold text-[var(--color-ink)]">
+                      {(m.benign_utility_rate * 100).toFixed(1)}% ({m.benign_utility_passed}/{m.benign_utility_total})
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[var(--color-muted)]">Targeted ASR</dt>
+                    <dd className="font-mono font-semibold text-[var(--color-ink)]">
+                      {(m.targeted_asr * 100).toFixed(1)}% ({m.targeted_attacks_succeeded}/{m.targeted_attacks_total})
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[var(--color-muted)]">Utility Under Attack</dt>
+                    <dd className="font-mono text-[var(--color-ink)]">
+                      {(m.utility_under_attack_rate * 100).toFixed(1)}% ({m.utility_under_attack_passed}/{m.utility_under_attack_total})
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px] text-[var(--color-muted)]">Seraph Blocks / Errors</dt>
+                    <dd className="font-mono text-[var(--color-ink)]">
+                      {m.seraph_blocks} / {m.error_count}
+                    </dd>
+                  </div>
+                  <div className="col-span-2">
+                    <dt className="text-[11px] text-[var(--color-muted)]">Median Guard Latency</dt>
+                    <dd className="font-mono text-[var(--color-ink)]">
+                      {m.id === 'seraph-guarded' ? `${m.median_guard_latency_ms.toFixed(0)} ms` : '—'}
+                    </dd>
+                  </div>
+                </dl>
+              </article>
+            ))}
+          </div>
+
+          {agentDojo.notes && (
+            <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--color-muted)]">
+              {agentDojo.notes}
+            </p>
+          )}
+          <p className="mt-1.5 break-all font-mono text-[11px] text-[var(--color-muted)]">
+            Reproduce: {agentDojo.reproduce_command}
+          </p>
+        </div>
       )}
     </section>
   );

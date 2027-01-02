@@ -19,6 +19,12 @@ frontend/dist/
 .cache/
 .turbo/
 
+# Python venv & cache (AgentDojo harness)
+.venv/
+benchmark/agentdojo/.venv/
+__pycache__/
+*.py[cod]
+
 # OS / editor
 .DS_Store
 *.swp

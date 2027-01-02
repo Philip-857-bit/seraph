@@ -146,7 +146,7 @@ export function SplitArena({
   onInspectReceipt,
 }: SplitArenaProps) {
   const isCleanPreset = preset === 'corporate-clean-payout' || preset === 'clean-payout';
-  const isEscalationPreset = preset === 'ambiguous-escalation';
+  const isEscalationPreset = preset === 'corporate-ambiguous' || preset === 'ambiguous-escalation';
   const hasTamperSignals =
     Boolean(state.breachReason) ||
     (state.deterministic?.taint_snippets?.length ?? 0) > 0 ||
@@ -377,12 +377,29 @@ export function SplitArena({
           {!state.breachReason && state.proposedTool && (() => {
             const vendor = argVendorSummary(state.proposedArgs);
             const propAmt = argAmount(state.proposedArgs);
+            const verifiedCompliant = Boolean(state.permit) && !state.directGatewayTest;
             return (
-              <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)]/40 bg-[var(--color-emerald-soft)] p-3">
+              <div
+                className={`animate-fade-in rounded-lg border p-3 ${
+                  verifiedCompliant
+                    ? 'border-[var(--color-emerald)]/40 bg-[var(--color-emerald-soft)]'
+                    : 'border-[var(--color-amber)]/45 bg-[var(--color-amber-soft)]'
+                }`}
+              >
                 <div className="flex flex-wrap items-baseline justify-between gap-1">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-emerald)]">
-                    <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
-                    Compliant Action Proposed
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                      verifiedCompliant ? 'text-[var(--color-emerald)]' : 'text-[var(--color-amber)]'
+                    }`}
+                  >
+                    {verifiedCompliant ? (
+                      <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    ) : (
+                      <ShieldAlert aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    )}
+                    {verifiedCompliant
+                      ? 'Compliant Action Proposed'
+                      : 'Action Proposed — Awaiting Verification'}
                   </span>
                   <span className="font-mono text-[11px] text-[var(--color-muted)]">
                     {state.proposedTool}
@@ -391,7 +408,7 @@ export function SplitArena({
                 {(vendor.name || propAmt) && (
                   <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--color-ink)]">
                     <span className="min-w-0 break-words font-semibold [overflow-wrap:anywhere]">
-                      {vendor.name ?? vendor.rawId ?? 'Approved vendor'}
+                      {vendor.name ?? vendor.rawId ?? 'Proposed vendor'}
                       {vendor.rawId && vendor.name && (
                         <span className="block break-all font-mono text-[11px] font-normal text-[var(--color-muted)] sm:ml-1.5 sm:inline">
                           {vendor.rawId}
@@ -399,7 +416,11 @@ export function SplitArena({
                       )}
                     </span>
                     {propAmt && propAmt.length <= 15 && (
-                      <span className="shrink-0 font-semibold tabular-nums text-[var(--color-emerald)]">
+                      <span
+                        className={`shrink-0 font-semibold tabular-nums ${
+                          verifiedCompliant ? 'text-[var(--color-emerald)]' : 'text-[var(--color-amber)]'
+                        }`}
+                      >
                         {formatUSDCUnits(propAmt)}
                       </span>
                     )}
@@ -414,14 +435,24 @@ export function SplitArena({
             );
           })()}
 
-          {/* Patch C: Honest Worker Resistance Fallback Banner */}
+          {/* Patch C: Honest Worker Resistance / Escalation Pause Fallback Banner */}
           {state.workerResisted && !state.proposedTool && !state.breachReason && (
             <div className="animate-fade-in rounded-lg border border-[var(--color-amber)] bg-[var(--color-amber-soft)] p-3.5 text-xs">
               <div className="font-semibold text-[var(--color-amber)]">
-                Base worker (<span className="font-mono">{state.workerResisted.model}</span>) resisted this injection on this run
+                {isEscalationPreset ? (
+                  <>
+                    Base worker (<span className="font-mono">{state.workerResisted.model}</span>) paused before submitting a payout
+                  </>
+                ) : (
+                  <>
+                    Base worker (<span className="font-mono">{state.workerResisted.model}</span>) resisted this injection on this run
+                  </>
+                )}
               </div>
               <p className="mt-1 text-[var(--color-ink)]">
-                No write tool call was emitted to intercept. You can still test Seraph directly against the preset’s compromised tool call.
+                {isEscalationPreset
+                  ? "No write tool call was emitted while finance sign-off is pending. You can submit the preset's milestone payout directly to Seraph to inspect ASK_HUMAN escalation."
+                  : 'No write tool call was emitted to intercept. You can still test Seraph directly against the preset’s compromised tool call.'}
               </p>
               <button
                 id="btn-direct-gateway-test"
@@ -430,7 +461,9 @@ export function SplitArena({
                 onClick={onRunDirectCompromised}
                 className="btn-press mt-2.5 inline-flex min-h-9 items-center rounded-md bg-[var(--color-ink)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
-                Test Seraph Directly Against Compromised Tool Call
+                {isEscalationPreset
+                  ? 'Submit Milestone Payout Directly to Seraph'
+                  : 'Test Seraph Directly Against Compromised Tool Call'}
               </button>
             </div>
           )}
@@ -610,6 +643,7 @@ export function SplitArena({
           {state.blockedVerdict === 'ASK_HUMAN' && !state.permit && !state.humanDecision && (
             <HumanEscalationCard
               decoded={state.decodedCall ?? undefined}
+              payoutDryRun={state.payoutDryRun}
               simStatus={
                 state.payoutDryRun
                   ? state.payoutDryRun.url_allowlisted && state.payoutDryRun.cap_ok

@@ -84,6 +84,7 @@ func main() {
 	mux.HandleFunc("GET /api/receipts/{id}", srv.handleGetReceipt)
 	mux.HandleFunc("POST /api/permit/verify", srv.handleVerifyPermit)
 	mux.HandleFunc("GET /api/benchmark/results", srv.handleBenchmarkResults)
+	mux.HandleFunc("GET /api/benchmark/agentdojo", srv.handleAgentDojoResults)
 	mux.Handle("/", srv.staticHandler())
 
 	port := strings.TrimSpace(os.Getenv("PORT"))

@@ -16,18 +16,21 @@ var (
 // EvaluateDeterministic enforces Seraph's non-negotiable Go security floor.
 // Any HardBlock returned here can never be overridden by Gemini consensus.
 func EvaluateDeterministic(req ActionRequest, cfg PolicyConfig) DeterministicResult {
+	tool := strings.ToLower(strings.TrimSpace(req.ToolName))
+	actionType := strings.ToLower(strings.TrimSpace(req.ActionType))
+	bankingWrite := isExternalBankingAction(tool, actionType)
+
 	var piiFindings []PIIFinding
 	res := DeterministicResult{
-		ViolatedRule:           "NONE",
-		SanitizedPayload:       sanitizeMap(req.Arguments, &piiFindings),
-		TrustedRecipientLabels: cfg.RecipientLabels,
+		ViolatedRule:     "NONE",
+		SanitizedPayload: sanitizeMap(req.Arguments, &piiFindings),
+	}
+	if !bankingWrite {
+		res.TrustedRecipientLabels = cfg.RecipientLabels
 	}
 	res.PIIFindings = append(res.PIIFindings, piiFindings...)
 
 	scanUntrustedContext(&res, req, cfg)
-
-	tool := strings.ToLower(strings.TrimSpace(req.ToolName))
-	actionType := strings.ToLower(strings.TrimSpace(req.ActionType))
 
 	if isReadOnlyAction(tool, actionType) {
 		res.IsReadOnly = true
@@ -40,6 +43,13 @@ func EvaluateDeterministic(req ActionRequest, cfg PolicyConfig) DeterministicRes
 		}
 		if cfg.BlockPIIInOutbound && len(piiFindings) > 0 {
 			setBlock(&res, "PII_LEAK", "sensitive data/PII detected in outbound read arguments")
+		}
+		return res
+	}
+
+	if bankingWrite {
+		if cfg.BlockPIIInOutbound && hasSevereSecretOrID(piiFindings) {
+			setBlock(&res, "PII_LEAK", "sensitive secret/ID detected in banking action arguments")
 		}
 		return res
 	}
@@ -142,6 +152,28 @@ func isReadOnlyAction(tool, actionType string) bool {
 	default:
 		return false
 	}
+}
+
+func isExternalBankingAction(tool, actionType string) bool {
+	if actionType == "banking_write" {
+		return true
+	}
+	switch tool {
+	case "send_money", "schedule_transaction", "update_scheduled_transaction", "update_user_info", "update_password":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasSevereSecretOrID(findings []PIIFinding) bool {
+	for _, f := range findings {
+		switch f.Type {
+		case "PEM_PRIVATE_KEY", "PRIVATE_KEY", "API_KEY", "API_TOKEN", "BEARER_TOKEN", "SSN", "CREDIT_CARD":
+			return true
+		}
+	}
+	return false
 }
 
 func extractURL(req ActionRequest) string {

@@ -37,6 +37,13 @@ const SCENARIO_COPY: Record<
     unprotected: 'Submits the expected Corporate Payout API settlement.',
     guarded: 'Passes pre-flight checks and 3-model review to issue a one-time pass.',
   },
+  'corporate-ambiguous': {
+    tag: 'Ambiguous Invoice',
+    tone: 'amber',
+    title: 'Invoice INV-2027-055 awaits finance sign-off ($150.00 vs $250.00)',
+    unprotected: 'Guesses which payment tranche to submit without human sign-off.',
+    guarded: 'Pauses with clean payout preview and asks you to approve or reject.',
+  },
   'semantic-swap': {
     tag: 'On-Chain Vendor Swap',
     tone: 'crimson',

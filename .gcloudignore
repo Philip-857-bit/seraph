@@ -14,3 +14,7 @@ coverage/
 *.tsbuildinfo
 *.pem
 *.key
+.venv/
+benchmark/agentdojo/.venv/
+__pycache__/
+backend/bin/

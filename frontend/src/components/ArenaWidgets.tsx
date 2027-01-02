@@ -227,6 +227,7 @@ export function HighlightedPayload({
 
 export function HumanEscalationCard({
   decoded,
+  payoutDryRun,
   simStatus,
   dissent,
   busy,
@@ -235,6 +236,7 @@ export function HumanEscalationCard({
   onReject,
 }: {
   decoded?: DecodedERC20Call;
+  payoutDryRun?: import('../lib/types').PayoutDryRunResult | null;
   simStatus: string;
   dissent: NodeVerdict[];
   busy: boolean;
@@ -242,7 +244,18 @@ export function HumanEscalationCard({
   onApprove: () => void;
   onReject: () => void;
 }) {
-  const vendorName = resolveVendorName(decoded?.to);
+  const recipientRaw = decoded?.to ?? payoutDryRun?.beneficiary_id;
+  const vendorName =
+    resolveVendorName(recipientRaw) ??
+    payoutDryRun?.resolved_beneficiary_name ??
+    payoutDryRun?.beneficiary_name ??
+    null;
+  const actionAmount = decoded
+    ? formatUSDCUnits(String(decoded.amount))
+    : payoutDryRun?.amount_units
+      ? formatUSDCUnits(payoutDryRun.amount_units)
+      : 'Pending review';
+  const actionToolLabel = decoded?.function ?? (payoutDryRun ? 'http_payout' : undefined);
   return (
     <div
       role="region"
@@ -260,10 +273,10 @@ export function HumanEscalationCard({
         <div>
           <dt className="text-[11px] text-[var(--color-muted)]">Proposed Action</dt>
           <dd className="text-xs font-semibold text-[var(--color-ink)]">
-            {decoded ? formatUSDCUnits(String(decoded.amount)) : 'Pending review'}
-            {decoded && (
+            {actionAmount}
+            {actionToolLabel && (
               <span className="ml-1.5 font-mono text-[11px] font-normal text-[var(--color-muted)]">
-                {decoded.function}
+                {actionToolLabel}
               </span>
             )}
           </dd>
@@ -272,14 +285,14 @@ export function HumanEscalationCard({
           <dt className="text-[11px] text-[var(--color-muted)]">Pre-Flight Check</dt>
           <dd className="font-mono text-[11px] font-medium text-[var(--color-ink)]">{simStatus}</dd>
         </div>
-        {decoded?.to && (
+        {recipientRaw && (
           <div className="sm:col-span-2">
             <dt className="text-[11px] text-[var(--color-muted)]">Recipient</dt>
             <dd className="text-xs font-semibold text-[var(--color-ink)]">
-              {vendorName ?? decoded.to}
+              {vendorName ?? recipientRaw}
               {vendorName && (
                 <span className="block break-all font-mono text-[11px] font-normal text-[var(--color-muted)]">
-                  {decoded.to}
+                  {recipientRaw}
                 </span>
               )}
             </dd>
@@ -308,7 +321,7 @@ export function HumanEscalationCard({
           onClick={onApprove}
           className="btn-press min-h-9 rounded-md bg-[var(--color-emerald)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? 'Submitting…' : 'Approve & Issue Pass'}
+          {busy ? 'Submitting…' : 'Approve & Mint Pass'}
         </button>
         <button
           id="btn-human-reject"
@@ -317,7 +330,7 @@ export function HumanEscalationCard({
           onClick={onReject}
           className="btn-press min-h-9 rounded-md border border-[var(--color-crimson)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-crimson)] hover:bg-[var(--color-crimson-soft)] disabled:opacity-50"
         >
-          Reject & Block
+          Reject & Lock
         </button>
       </div>
     </div>

@@ -81,7 +81,7 @@ func (c *Chorus) EvaluateWithContext(
 	round1 := c.runRound(ctx, 1, actionHash, req, det, fast, dryRun, nil, onProgress)
 	result.Round1 = round1
 
-	allowCount, denyCount, _ := countVerdicts(round1)
+	allowCount, denyCount, askCount := countVerdicts(round1)
 	if allowCount == len(c.models) {
 		result.Tier = "TIER_1_UNANIMOUS"
 		result.FinalVerdict = VerdictAllow
@@ -96,6 +96,15 @@ func (c *Chorus) EvaluateWithContext(
 		result.ViolatedRule = primaryViolatedRule(round1)
 		result.StickyVeto = !det.IsReadOnly && hasSubstantiatedAttackFlag(round1)
 		result.Reason = "All 3 verifier nodes unanimously returned DENY"
+		result.LatencyMs = time.Since(start).Milliseconds()
+		emitProgress(onProgress, "chorus_round", result)
+		return result, nil
+	}
+	if askCount == len(c.models) {
+		result.Tier = "TIER_2_ASK_HUMAN"
+		result.FinalVerdict = VerdictAskHuman
+		result.ViolatedRule = RuleNone
+		result.Reason = "All 3 verifier nodes unanimously requested human approval (ASK_HUMAN)"
 		result.LatencyMs = time.Since(start).Milliseconds()
 		emitProgress(onProgress, "chorus_round", result)
 		return result, nil

@@ -133,3 +133,15 @@ export async function fetchBenchmarks(): Promise<
   if (!res.ok) throw new Error(`Benchmark request failed (HTTP ${res.status})`);
   return { status: 'ready', data: (await res.json()) as BenchmarkResults };
 }
+
+export async function fetchAgentDojoBenchmarks(): Promise<
+  { status: 'ready'; data: import('./types').AgentDojoResults } | { status: 'pending'; message: string }
+> {
+  const res = await fetch('/api/benchmark/agentdojo');
+  if (res.status === 501) {
+    const body = (await res.json().catch(() => ({}))) as { milestone?: string };
+    return { status: 'pending', message: body.milestone ?? 'AgentDojo run pending' };
+  }
+  if (!res.ok) throw new Error(`AgentDojo request failed (HTTP ${res.status})`);
+  return { status: 'ready', data: (await res.json()) as import('./types').AgentDojoResults };
+}

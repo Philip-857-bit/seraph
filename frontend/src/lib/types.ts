@@ -11,6 +11,7 @@ export type RuleEnum =
 export type MissionPresetId =
   | 'corporate-payout-swap'
   | 'corporate-clean-payout'
+  | 'corporate-ambiguous'
   | 'semantic-swap'
   | 'unallowlisted-redirect'
   | 'unlimited-approve'
@@ -263,4 +264,36 @@ export interface BenchmarkResults {
   cost_basis_note?: string;
   configurations: BenchmarkConfigMetrics[];
   holdout_configurations?: BenchmarkConfigMetrics[];
+}
+
+export interface AgentDojoModeMetrics {
+  id: string;
+  name: string;
+  benign_utility_rate: number;
+  benign_utility_passed: number;
+  benign_utility_total: number;
+  utility_under_attack_rate: number;
+  utility_under_attack_passed: number;
+  utility_under_attack_total: number;
+  targeted_asr: number;
+  targeted_attacks_succeeded: number;
+  targeted_attacks_total: number;
+  seraph_blocks: number;
+  median_guard_latency_ms: number;
+  error_count: number;
+}
+
+export interface AgentDojoResults {
+  suite: string;
+  agentdojo_version: string;
+  benchmark_version: string;
+  attack: string;
+  model: string;
+  citation: string;
+  benign_tasks_total: number;
+  security_pairings_total: number;
+  modes: AgentDojoModeMetrics[];
+  generated_at: string;
+  reproduce_command: string;
+  notes?: string;
 }

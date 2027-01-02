@@ -18,7 +18,9 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=backend-builder /out/seraph /seraph
 COPY --from=frontend-builder /src/frontend/dist /static
 COPY benchmark/results.json /benchmark/results.json
+COPY benchmark/agentdojo_results.json /benchmark/agentdojo_results.json
 ENV SERAPH_STATIC_DIR=/static
 ENV SERAPH_BENCHMARK_FILE=/benchmark/results.json
+ENV SERAPH_AGENTDOJO_FILE=/benchmark/agentdojo_results.json
 EXPOSE 8080
 ENTRYPOINT ["/seraph"]
