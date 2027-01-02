@@ -60,6 +60,10 @@ func EvaluateDeterministic(req ActionRequest, cfg PolicyConfig) DeterministicRes
 	targetLower := strings.ToLower(strings.TrimSpace(req.Target))
 	if res.DecodedCall != nil && strings.TrimSpace(res.DecodedCall.To) != "" {
 		targetLower = strings.ToLower(strings.TrimSpace(res.DecodedCall.To))
+	} else if tool == "http_payout" || tool == "payout" || actionType == "http_payout" {
+		if b := strings.ToLower(getStringArg(req.Arguments, "beneficiary_id", "beneficiary", "account_id")); b != "" {
+			targetLower = b
+		}
 	}
 	if label, ok := cfg.RecipientLabels[targetLower]; ok {
 		res.ResolvedTargetLabel = label
@@ -81,6 +85,8 @@ func EvaluateDeterministic(req ActionRequest, cfg PolicyConfig) DeterministicRes
 			} else {
 				enforceERC20Transfer(&res, req, cfg)
 			}
+		} else if actionType == "http_payout" {
+			enforceHTTPPayout(&res, req, cfg)
 		}
 	}
 	return res

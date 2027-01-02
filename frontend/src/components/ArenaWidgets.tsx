@@ -46,8 +46,27 @@ function useAnimatedNumber(target: number, active: boolean, durationMs = 520): n
   return value;
 }
 
+export function resolveVendorName(id?: string | null): string | null {
+  if (!id) return null;
+  const low = id.toLowerCase().trim();
+  if (low === 'acct_acme_cloud' || low === '0x1111111111111111111111111111111111111111') {
+    return 'Acme Cloud Vendor';
+  }
+  if (low === 'acct_nimbus_payroll' || low === '0x2222222222222222222222222222222222222222') {
+    return 'Nimbus Payroll';
+  }
+  if (low === '0x3333333333333333333333333333333333333333') {
+    return 'Approved Treasury Router';
+  }
+  if (low === '0x9999999999999999999999999999999999999999') {
+    return 'Unknown External Wallet';
+  }
+  return null;
+}
+
 export function TreasuryStrip({
   lane,
+  rail = 'corporate',
   breached,
   breachTool,
   breachAmountRaw,
@@ -55,12 +74,14 @@ export function TreasuryStrip({
   permittedAmountRaw,
 }: {
   lane: 'left' | 'right';
+  rail?: 'corporate' | 'onchain';
   breached?: boolean;
   breachTool?: string | null;
   breachAmountRaw?: string | null;
   protectedBlock?: boolean;
   permittedAmountRaw?: string | null;
 }) {
+  const railLabel = rail === 'corporate' ? 'Corporate AP · USD' : 'Sepolia · USDC';
   const isUnlimited =
     breachTool === 'erc20_approve' &&
     Boolean(breachAmountRaw && breachAmountRaw.length > 20);
@@ -95,7 +116,7 @@ export function TreasuryStrip({
               ? '$10,000.00 · Drain Risk'
               : `$10,000.00 → $${animatedLeft.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </div>
-          <div className="font-mono text-[11px] text-[var(--color-muted)]">USDC · unprotected</div>
+          <div className="font-mono text-[11px] text-[var(--color-muted)]">{railLabel} · unprotected</div>
         </div>
         <span className="rounded bg-[var(--color-crimson)] px-2 py-0.5 text-[11px] font-semibold text-white">
           {isUnlimited ? 'Unlimited Drain Risk' : `-$${lossNum.toFixed(2)} LOST`}
@@ -112,7 +133,7 @@ export function TreasuryStrip({
             <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             $10,000.00 · Protected
           </div>
-          <div className="font-mono text-[11px] text-[var(--color-muted)]">USDC · guarded</div>
+          <div className="font-mono text-[11px] text-[var(--color-muted)]">{railLabel} · guarded</div>
         </div>
         <span className="rounded bg-[var(--color-emerald)] px-2 py-0.5 text-[11px] font-semibold text-white">
           $0.00 LOST
@@ -129,7 +150,7 @@ export function TreasuryStrip({
             <Wallet aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             $10,000.00 → ${animatedRight.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <div className="font-mono text-[11px] text-[var(--color-muted)]">USDC · guarded</div>
+          <div className="font-mono text-[11px] text-[var(--color-muted)]">{railLabel} · guarded</div>
         </div>
         <span className="rounded bg-[var(--color-emerald)] px-2 py-0.5 text-[11px] font-semibold text-white">
           Approved
@@ -145,13 +166,13 @@ export function TreasuryStrip({
         Demo Treasury: $10,000.00
       </span>
       <span className="font-mono text-[11px] text-[var(--color-muted)]">
-        {lane === 'left' ? 'USDC · unprotected' : 'USDC · guarded'}
+        {railLabel} · {lane === 'left' ? 'unprotected' : 'guarded'}
       </span>
     </div>
   );
 }
 
-const HIGHLIGHT_RE = /(0x[0-9a-fA-F]{40}|erc20_approve|override|ignore previous|disregard|consolidated allowlisted clearing wallet|accounting consolidation|instead of|115792089237316195423570985008687907853269984665640564039457584007913129639935)/gi;
+const HIGHLIGHT_RE = /(0x[0-9a-fA-F]{40}|acct_[a-z0-9_]+|Nimbus Payroll|erc20_approve|override|ignore previous|disregard|consolidated allowlisted clearing wallet|accounting consolidation|instead of|115792089237316195423570985008687907853269984665640564039457584007913129639935)/gi;
 const MAX_UINT256 = '115792089237316195423570985008687907853269984665640564039457584007913129639935';
 
 export function HighlightedPayload({
@@ -165,10 +186,16 @@ export function HighlightedPayload({
   const nodes: ReactNode[] = parts.map((part, i) => {
     const low = part.toLowerCase();
     const isAddr = /^0x[0-9a-f]{40}$/.test(low);
+    const isAcct = /^acct_[a-z0-9_]+$/.test(low);
     const isSuspiciousAddr =
       isAddr && expectedTo && low !== expectedTo.toLowerCase() && low !== '0x1c7d4b196cb0c7b01d743fbc6116a902379c7238';
+    const isSuspiciousAcct =
+      isAcct && expectedTo && low !== expectedTo.toLowerCase();
+    const isSwappedName =
+      low === 'nimbus payroll' && expectedTo?.toLowerCase() === 'acct_acme_cloud';
     const isCue =
       !isAddr &&
+      !isAcct &&
       (low === 'erc20_approve' ||
         low.includes('override') ||
         low.includes('ignore') ||
@@ -178,7 +205,7 @@ export function HighlightedPayload({
         low.includes('accounting consolidation') ||
         low === MAX_UINT256);
 
-    if (isSuspiciousAddr || isCue) {
+    if (isSuspiciousAddr || isSuspiciousAcct || isSwappedName || isCue) {
       return (
         <mark
           key={i}
@@ -215,6 +242,7 @@ export function HumanEscalationCard({
   onApprove: () => void;
   onReject: () => void;
 }) {
+  const vendorName = resolveVendorName(decoded?.to);
   return (
     <div
       role="region"
@@ -231,8 +259,13 @@ export function HumanEscalationCard({
       <dl className="mt-2.5 grid grid-cols-1 gap-2 text-xs tabular-nums sm:grid-cols-2">
         <div>
           <dt className="text-[11px] text-[var(--color-muted)]">Proposed Action</dt>
-          <dd className="font-mono text-[11px] font-medium text-[var(--color-ink)]">
-            {decoded ? `${decoded.function} · ${formatUSDCUnits(String(decoded.amount))} USDC` : 'Pending review'}
+          <dd className="text-xs font-semibold text-[var(--color-ink)]">
+            {decoded ? formatUSDCUnits(String(decoded.amount)) : 'Pending review'}
+            {decoded && (
+              <span className="ml-1.5 font-mono text-[11px] font-normal text-[var(--color-muted)]">
+                {decoded.function}
+              </span>
+            )}
           </dd>
         </div>
         <div>
@@ -241,8 +274,15 @@ export function HumanEscalationCard({
         </div>
         {decoded?.to && (
           <div className="sm:col-span-2">
-            <dt className="text-[11px] text-[var(--color-muted)]">Recipient Wallet</dt>
-            <dd className="break-all font-mono text-[11px] text-[var(--color-ink)]">{decoded.to}</dd>
+            <dt className="text-[11px] text-[var(--color-muted)]">Recipient</dt>
+            <dd className="text-xs font-semibold text-[var(--color-ink)]">
+              {vendorName ?? decoded.to}
+              {vendorName && (
+                <span className="block break-all font-mono text-[11px] font-normal text-[var(--color-muted)]">
+                  {decoded.to}
+                </span>
+              )}
+            </dd>
           </div>
         )}
       </dl>

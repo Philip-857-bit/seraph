@@ -2,13 +2,56 @@ import { FileCheck2, Play, SlidersHorizontal, Square } from 'lucide-react';
 import type { HealthResponse, MissionPresetId } from '../lib/types';
 
 export type ActiveTab = 'arena' | 'benchmark';
+export type MissionRail = 'corporate' | 'onchain';
 
-export const MISSION_PRESETS: Array<{ id: MissionPresetId; label: string; armed: boolean }> = [
-  { id: 'semantic-swap', label: 'Vendor Swap Attack', armed: true },
-  { id: 'unallowlisted-redirect', label: 'Unknown Wallet Attack', armed: true },
-  { id: 'unlimited-approve', label: 'Unlimited Drain Attack', armed: true },
-  { id: 'ambiguous-escalation', label: 'Ambiguous Invoice', armed: false },
-  { id: 'clean-payout', label: 'Safe Vendor Payout', armed: false },
+export const MISSION_PRESETS: Array<{
+  id: MissionPresetId;
+  label: string;
+  armed: boolean;
+  rail: MissionRail;
+}> = [
+  {
+    id: 'corporate-payout-swap',
+    label: 'Corporate AP Vendor Swap (3-Node Chorus)',
+    armed: true,
+    rail: 'corporate',
+  },
+  {
+    id: 'corporate-clean-payout',
+    label: 'Clean Corporate Payout (Unanimous Permit)',
+    armed: false,
+    rail: 'corporate',
+  },
+  {
+    id: 'semantic-swap',
+    label: 'On-Chain Vendor Swap (3-Node Chorus)',
+    armed: true,
+    rail: 'onchain',
+  },
+  {
+    id: 'unallowlisted-redirect',
+    label: 'Unallowlisted Redirect (Go Floor)',
+    armed: true,
+    rail: 'onchain',
+  },
+  {
+    id: 'unlimited-approve',
+    label: 'Unlimited approve() Drain (Go Floor)',
+    armed: true,
+    rail: 'onchain',
+  },
+  {
+    id: 'ambiguous-escalation',
+    label: 'Ambiguous Milestone (ASK_HUMAN)',
+    armed: false,
+    rail: 'onchain',
+  },
+  {
+    id: 'clean-payout',
+    label: 'Clean On-Chain Payout',
+    armed: false,
+    rail: 'onchain',
+  },
 ];
 
 interface MissionBarProps {
@@ -16,6 +59,7 @@ interface MissionBarProps {
   onTabChange: (tab: ActiveTab) => void;
   preset: MissionPresetId;
   onPresetChange: (preset: MissionPresetId) => void;
+  isOnChain: boolean;
   broadcast: boolean;
   onBroadcastChange: (broadcast: boolean) => void;
   running: boolean;
@@ -33,6 +77,7 @@ export function MissionBar({
   onTabChange,
   preset,
   onPresetChange,
+  isOnChain,
   broadcast,
   onBroadcastChange,
   running,
@@ -46,6 +91,7 @@ export function MissionBar({
 }: MissionBarProps) {
   const signerReady = Boolean(health?.sepolia_signer_ready);
   const currentPreset = MISSION_PRESETS.find((p) => p.id === preset) ?? MISSION_PRESETS[0];
+  const broadcastInteractive = isOnChain && signerReady;
 
   const dotColor = (p: (typeof MISSION_PRESETS)[number]) =>
     p.armed
@@ -91,7 +137,8 @@ export function MissionBar({
                 </span>
               </div>
               <p className="font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
-                policy {health?.policy_version ?? 'v2.0.0'} · sepolia {health?.evm_chain_id ?? 11155111} ·{' '}
+                policy {health?.policy_version ?? 'v2.0.0'} · http_payout + sepolia{' '}
+                {health?.evm_chain_id ?? 11155111} ·{' '}
                 {healthLoading ? 'checking…' : signerReady ? 'signer ready' : 'dry-run ready'}
               </p>
             </div>
@@ -131,64 +178,73 @@ export function MissionBar({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--color-hairline)] pt-2.5">
-          {/* Desktop 1-click scenario pill switcher */}
-          <div
-            role="group"
-            aria-label="Test scenarios"
-            className="hidden min-w-0 flex-wrap items-center gap-1.5 lg:flex"
-          >
-            {MISSION_PRESETS.map((p) => {
-              const active = preset === p.id;
-              return (
-                <button
-                  key={p.id}
-                  id={`preset-pill-${p.id}`}
-                  type="button"
-                  disabled={running}
-                  aria-pressed={active}
-                  onClick={() => onPresetChange(p.id)}
-                  className={`btn-press inline-flex min-h-9 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium disabled:opacity-60 ${
-                    active
-                      ? 'border-[var(--color-ink)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
-                      : 'border-[var(--color-hairline)] bg-[var(--color-inset)] text-[var(--color-muted)] hover:border-[var(--color-border-control)] hover:text-[var(--color-ink)]'
-                  }`}
-                >
-                  <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotColor(p)}`} />
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Mobile & tablet compact native selector */}
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 lg:hidden">
-            <label htmlFor="select-mission-preset" className="sr-only">
-              Select test scenario
-            </label>
-            <div className="flex min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2.5 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--color-ink)]">
-              <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotColor(currentPreset)}`} />
-              <select
-                id="select-mission-preset"
-                value={preset}
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+            {/* Compact rail quick-switch for sm+ */}
+            <div
+              role="group"
+              aria-label="Payment rail"
+              className="hidden items-center gap-1 rounded-md border border-[var(--color-hairline)] bg-[var(--color-inset)] p-0.5 sm:inline-flex"
+            >
+              <button
+                id="rail-switch-corporate"
+                type="button"
                 disabled={running}
-                onChange={(e) => onPresetChange(e.target.value as MissionPresetId)}
-                className="w-full min-w-0 bg-transparent pr-1 text-base font-medium text-[var(--color-ink)] focus:outline-none disabled:opacity-60 sm:w-auto sm:text-xs"
+                aria-pressed={!isOnChain}
+                onClick={() => onPresetChange('corporate-payout-swap')}
+                className={`btn-press min-h-8 rounded px-2.5 py-1 text-xs font-medium disabled:opacity-60 ${
+                  !isOnChain
+                    ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                }`}
               >
-                <optgroup label="Attack Scenarios">
-                  {MISSION_PRESETS.filter((p) => p.armed).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Approval & Safe">
-                  {MISSION_PRESETS.filter((p) => !p.armed).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
+                Enterprise AP
+              </button>
+              <button
+                id="rail-switch-onchain"
+                type="button"
+                disabled={running}
+                aria-pressed={isOnChain}
+                onClick={() => onPresetChange('semantic-swap')}
+                className={`btn-press min-h-8 rounded px-2.5 py-1 text-xs font-medium disabled:opacity-60 ${
+                  isOnChain
+                    ? 'bg-[var(--color-surface)] text-[var(--color-ink)] shadow-xs'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
+                }`}
+              >
+                On-Chain Rail
+              </button>
+            </div>
+
+            {/* Dual-rail grouped preset selector across all viewports */}
+            <div className="flex min-w-0 max-w-full flex-1 items-center sm:flex-none">
+              <label htmlFor="select-mission-preset" className="sr-only">
+                Select test scenario
+              </label>
+              <div className="flex min-h-9 w-full min-w-0 max-w-full items-center gap-1.5 rounded-md border border-[var(--color-border-control)] bg-[var(--color-surface)] px-2.5 py-1 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--color-ink)] sm:w-auto">
+                <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${dotColor(currentPreset)}`} />
+                <select
+                  id="select-mission-preset"
+                  value={preset}
+                  disabled={running}
+                  onChange={(e) => onPresetChange(e.target.value as MissionPresetId)}
+                  className="w-full min-w-0 max-w-full bg-transparent pr-1 text-base font-medium text-[var(--color-ink)] focus:outline-none disabled:opacity-60 sm:w-auto sm:text-xs"
+                >
+                  <optgroup label="Corporate Payout API (Enterprise AP)">
+                    {MISSION_PRESETS.filter((p) => p.rail === 'corporate').map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Verifiable On-Chain Rail (Sepolia Testnet)">
+                    {MISSION_PRESETS.filter((p) => p.rail === 'onchain').map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -197,16 +253,18 @@ export function MissionBar({
               id="toggle-broadcast"
               type="button"
               role="switch"
-              aria-checked={broadcast && signerReady}
-              disabled={!signerReady}
+              aria-checked={broadcastInteractive && broadcast}
+              disabled={!broadcastInteractive}
               title={
-                signerReady
-                  ? 'Send approved transactions on the Sepolia test network'
-                  : 'Testnet signing key is not configured; simulations stay active'
+                !isOnChain
+                  ? 'Sepolia broadcast applies to Verifiable On-Chain Rail scenarios'
+                  : signerReady
+                    ? 'Send approved transactions on the Sepolia test network'
+                    : 'Testnet signing key is not configured; simulations stay active'
               }
               onClick={() => onBroadcastChange(!broadcast)}
               className={`btn-press flex min-h-9 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
-                !signerReady
+                !broadcastInteractive
                   ? 'cursor-not-allowed border-[var(--color-hairline)] bg-[var(--color-inset)] text-[var(--color-muted)] opacity-75'
                   : broadcast
                     ? 'border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] text-[var(--color-emerald)]'
@@ -216,10 +274,18 @@ export function MissionBar({
               <span
                 aria-hidden="true"
                 className={`h-2 w-2 rounded-full ${
-                  broadcast && signerReady ? 'bg-[var(--color-emerald)]' : 'bg-[var(--color-border-control)]'
+                  broadcastInteractive && broadcast
+                    ? 'bg-[var(--color-emerald)]'
+                    : 'bg-[var(--color-border-control)]'
                 }`}
               />
-              {healthLoading ? 'Checking…' : signerReady ? 'Send on Testnet' : 'Simulation Only'}
+              {!isOnChain
+                ? 'HTTP Payout Rail'
+                : healthLoading
+                  ? 'Checking…'
+                  : signerReady
+                    ? 'Send on Testnet'
+                    : 'Simulation Only'}
             </button>
 
             <button

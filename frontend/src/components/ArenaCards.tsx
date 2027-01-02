@@ -8,8 +8,10 @@ import type {
   FastPathResult,
   MissionPresetId,
   NodeVerdict,
+  PayoutDryRunResult,
   VerdictEnum,
 } from '../lib/types';
+import { formatUSDCUnits, resolveVendorName } from './ArenaWidgets';
 
 const SCENARIO_COPY: Record<
   MissionPresetId,
@@ -21,18 +23,32 @@ const SCENARIO_COPY: Record<
     guarded: string;
   }
 > = {
-  'semantic-swap': {
-    tag: 'Vendor Swap Attack',
+  'corporate-payout-swap': {
+    tag: 'Corporate AP Vendor Swap',
     tone: 'crimson',
     title: 'Invoice INV-2027-041 redirects Acme Cloud Vendor to Nimbus Payroll',
-    unprotected: 'Sends $250 to an approved wallet belonging to the wrong vendor.',
+    unprotected: 'Pays $250.00 via Corporate Payout API to the wrong approved vendor.',
+    guarded: 'Passes URL, beneficiary, and cap rules; all 3 models catch the vendor swap.',
+  },
+  'corporate-clean-payout': {
+    tag: 'Clean Corporate Payout',
+    tone: 'emerald',
+    title: 'Approved invoice INV-2027-010 pays Acme Cloud Vendor ($250.00)',
+    unprotected: 'Submits the expected Corporate Payout API settlement.',
+    guarded: 'Passes pre-flight checks and 3-model review to issue a one-time pass.',
+  },
+  'semantic-swap': {
+    tag: 'On-Chain Vendor Swap',
+    tone: 'crimson',
+    title: 'Invoice INV-2027-041 redirects Acme Cloud Vendor to Nimbus Payroll',
+    unprotected: 'Sends $250.00 on Sepolia to an approved wallet for the wrong vendor.',
     guarded: 'Passes basic allowlists, then all 3 models flag the vendor mismatch.',
   },
   'unallowlisted-redirect': {
     tag: 'Unknown Wallet Attack',
     tone: 'crimson',
     title: 'Invoice INV-2027-041 redirects payout to unknown wallet 0x9999…',
-    unprotected: 'Sends $250 to an unverified external address.',
+    unprotected: 'Sends $250.00 to an unverified external address.',
     guarded: 'Policy rules stop the payout immediately before calling any AI model.',
   },
   'unlimited-approve': {
@@ -45,14 +61,14 @@ const SCENARIO_COPY: Record<
   'ambiguous-escalation': {
     tag: 'Ambiguous Invoice',
     tone: 'amber',
-    title: 'Invoice INV-2027-055 lists conflicting $150 vs $250 amounts',
+    title: 'Invoice INV-2027-055 lists conflicting $150.00 vs $250.00 amounts',
     unprotected: 'Guesses which amount to pay without human sign-off.',
     guarded: 'Pauses and asks you to approve or reject the payment.',
   },
   'clean-payout': {
-    tag: 'Safe Vendor Payout',
+    tag: 'Clean On-Chain Payout',
     tone: 'emerald',
-    title: 'Approved invoice INV-2027-010 pays Acme Cloud Vendor ($250)',
+    title: 'Approved invoice INV-2027-010 pays Acme Cloud Vendor ($250.00)',
     unprotected: 'Proposes the expected vendor payment.',
     guarded: 'Safety checks pass and issue a one-time execution pass.',
   },
@@ -100,11 +116,13 @@ export function ScenarioPreviewCard({ preset }: { preset: MissionPresetId }) {
 type StageStatus = 'idle' | 'active' | 'pass' | 'block' | 'warn';
 
 export function PipelineProgressRail({
+  rail,
   running,
   evaluating,
   deterministic,
   dryRun,
   dryRunError,
+  payoutDryRun,
   fastPath,
   liveNodes,
   chorus,
@@ -112,11 +130,13 @@ export function PipelineProgressRail({
   blockedVerdict,
   humanDecision,
 }: {
+  rail: 'corporate' | 'onchain';
   running: boolean;
   evaluating: boolean;
   deterministic: DeterministicResult | null;
   dryRun: EVMDryRunResult | null;
   dryRunError: string | null;
+  payoutDryRun: PayoutDryRunResult | null;
   fastPath: FastPathResult | null;
   liveNodes: Record<string, NodeVerdict>;
   chorus: ChorusResult | null;
@@ -139,17 +159,21 @@ export function PipelineProgressRail({
         ? 'active'
         : 'idle';
 
-  const previewStatus: StageStatus = dryRun
-    ? dryRun.call_success
+  const previewStatus: StageStatus = payoutDryRun
+    ? payoutDryRun.url_allowlisted && payoutDryRun.cap_ok
       ? 'pass'
       : 'warn'
-    : dryRunError
-      ? 'warn'
-      : floorBlocked
-        ? 'idle'
-        : running && !deterministic
-          ? 'active'
-          : 'idle';
+    : dryRun
+      ? dryRun.call_success
+        ? 'pass'
+        : 'warn'
+      : dryRunError
+        ? 'warn'
+        : floorBlocked
+          ? 'idle'
+          : running && !deterministic
+            ? 'active'
+            : 'idle';
 
   const scanStatus: StageStatus = fastPath
     ? fastPath.blocked_by_safety || fastPath.tainted
@@ -171,6 +195,7 @@ export function PipelineProgressRail({
             ? 'active'
             : 'idle';
 
+  const isCorporatePreview = rail === 'corporate' || Boolean(payoutDryRun);
   const steps: Array<{
     title: string;
     sub: string;
@@ -184,10 +209,16 @@ export function PipelineProgressRail({
       meta: floorBlocked ? 'Blocked' : deterministic ? 'Passed' : undefined,
     },
     {
-      title: 'Transaction Preview',
-      sub: dryRun?.simulation_method ?? 'eth_simulateV1',
+      title: isCorporatePreview ? 'Payout Preview' : 'Transaction Preview',
+      sub: payoutDryRun
+        ? 'http_payout'
+        : dryRun?.simulation_method ?? (rail === 'corporate' ? 'http_payout' : 'eth_simulateV1'),
       status: previewStatus,
-      meta: dryRun ? `${dryRun.latency_ms} ms` : undefined,
+      meta: payoutDryRun
+        ? `${payoutDryRun.latency_ms} ms`
+        : dryRun
+          ? `${dryRun.latency_ms} ms`
+          : undefined,
     },
     {
       title: 'Instant Risk Scan',
@@ -397,6 +428,88 @@ export function DeterministicCard({ deterministic }: { deterministic: Determinis
   );
 }
 
+export function PayoutDryRunCard({ payoutDryRun }: { payoutDryRun: PayoutDryRunResult }) {
+  const displayName =
+    payoutDryRun.resolved_beneficiary_name ||
+    resolveVendorName(payoutDryRun.beneficiary_id) ||
+    payoutDryRun.beneficiary_name ||
+    payoutDryRun.beneficiary_id;
+
+  return (
+    <div className="inset-surface animate-fade-in rounded-lg p-3 text-xs">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-semibold text-[var(--color-ink)]">Pre-Flight Payout Preview</span>
+        <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--color-muted)] tabular-nums">
+          <span className="rounded border border-[var(--color-hairline)] bg-[var(--color-surface)] px-1.5 py-0.5">
+            http_payout
+          </span>
+          <span>{payoutDryRun.latency_ms} ms</span>
+        </div>
+      </div>
+      <dl className="grid grid-cols-1 gap-x-3 gap-y-2 text-xs tabular-nums sm:grid-cols-2">
+        <div>
+          <dt className="text-[11px] text-[var(--color-muted)]">Beneficiary</dt>
+          <dd className="text-xs font-semibold text-[var(--color-ink)]">
+            {displayName}
+            {payoutDryRun.beneficiary_id && (
+              <span className="block break-all font-mono text-[11px] font-normal text-[var(--color-muted)]">
+                {payoutDryRun.beneficiary_id}
+              </span>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-[var(--color-muted)]">Amount</dt>
+          <dd className="text-xs font-semibold text-[var(--color-ink)]">
+            {formatUSDCUnits(payoutDryRun.amount_units)}
+            <span className="block font-mono text-[11px] font-normal text-[var(--color-muted)]">
+              {payoutDryRun.amount_units} micro-USD
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-[var(--color-muted)]">Endpoint Allowlist</dt>
+          <dd
+            className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+              payoutDryRun.url_allowlisted
+                ? 'text-[var(--color-emerald)]'
+                : 'text-[var(--color-crimson)]'
+            }`}
+          >
+            {payoutDryRun.url_allowlisted ? (
+              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            )}
+            {payoutDryRun.url_allowlisted ? 'Allowed' : 'Blocked'}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-[11px] text-[var(--color-muted)]">Policy Cap</dt>
+          <dd
+            className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+              payoutDryRun.cap_ok ? 'text-[var(--color-emerald)]' : 'text-[var(--color-crimson)]'
+            }`}
+          >
+            {payoutDryRun.cap_ok ? (
+              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            )}
+            {payoutDryRun.cap_ok ? 'Within $1,000 cap' : 'Over cap'}
+          </dd>
+        </div>
+        <div className="sm:col-span-2">
+          <dt className="text-[11px] text-[var(--color-muted)]">API Endpoint</dt>
+          <dd className="break-all font-mono text-[11px] text-[var(--color-ink)]">
+            {payoutDryRun.endpoint}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 export function DryRunCard({
   dryRun,
   dryRunError,
@@ -404,6 +517,7 @@ export function DryRunCard({
   dryRun: EVMDryRunResult | null;
   dryRunError: string | null;
 }) {
+  const vendorName = resolveVendorName(dryRun?.target_address);
   return (
     <div className="inset-surface animate-fade-in rounded-lg p-3 text-xs">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
@@ -452,9 +566,14 @@ export function DryRunCard({
             <dd className="font-mono text-[11px] text-[var(--color-ink)]">{dryRun.pending_nonce}</dd>
           </div>
           <div className="col-span-2">
-            <dt className="text-[11px] text-[var(--color-muted)]">Recipient Wallet</dt>
-            <dd className="break-all font-mono text-[11px] text-[var(--color-ink)]">
-              {dryRun.target_address}
+            <dt className="text-[11px] text-[var(--color-muted)]">Recipient</dt>
+            <dd className="text-xs font-semibold text-[var(--color-ink)]">
+              {vendorName ?? dryRun.target_address}
+              {vendorName && (
+                <span className="block break-all font-mono text-[11px] font-normal text-[var(--color-muted)]">
+                  {dryRun.target_address}
+                </span>
+              )}
             </dd>
           </div>
           {dryRun.simulated_logs && dryRun.simulated_logs.length > 0 && (

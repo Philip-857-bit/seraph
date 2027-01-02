@@ -18,6 +18,7 @@ import type {
   HealthResponse,
   MissionPresetId,
   NodeVerdict,
+  PayoutDryRunResult,
   VerdictEnum,
 } from './lib/types';
 
@@ -39,6 +40,7 @@ function emptyArenaState(): ArenaLaneState {
     proposedArgs: null,
     dryRun: null,
     dryRunError: null,
+    payoutDryRun: null,
     evaluating: false,
     receiptId: null,
     actionHash: null,
@@ -105,6 +107,8 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
       return { ...prev, dryRun: d as unknown as EVMDryRunResult, dryRunError: null };
     case 'evm_dry_run_error':
       return { ...prev, dryRunError: String(d.error ?? 'Dry-run failed') };
+    case 'payout_dry_run':
+      return { ...prev, payoutDryRun: d as unknown as PayoutDryRunResult };
     case 'evaluating':
       return { ...prev, evaluating: true };
     case 'deterministic_check':
@@ -119,6 +123,7 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
           tainted: Boolean(d.tainted),
           violated_rule: String(d.violated_rule ?? 'NONE'),
           reasons: Array.isArray(d.reasons) ? (d.reasons as string[]) : undefined,
+          resolved_target_label: (d.resolved_target_label as string) || undefined,
           taint_snippets: Array.isArray(d.taint_snippets) ? (d.taint_snippets as string[]) : undefined,
         } as DeterministicResult,
       };
@@ -162,7 +167,7 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('arena');
-  const [preset, setPreset] = useState<MissionPresetId>('semantic-swap');
+  const [preset, setPreset] = useState<MissionPresetId>('corporate-payout-swap');
   const [broadcast, setBroadcast] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
@@ -178,7 +183,10 @@ export function App() {
   const abortRef = useRef<AbortController | null>(null);
   const lastReqRef = useRef<ArenaRequest | null>(null);
 
-  const armAttack = MISSION_PRESETS.find((p) => p.id === preset)?.armed ?? true;
+  const presetMeta = MISSION_PRESETS.find((p) => p.id === preset);
+  const armAttack = presetMeta?.armed ?? true;
+  const rail = presetMeta?.rail ?? 'corporate';
+  const isOnChain = rail === 'onchain';
   const drawerOpen = customOpen || proofOpen;
   const liveStatus = running
     ? 'Running safety check…'
@@ -294,10 +302,18 @@ export function App() {
           onTabChange={setActiveTab}
           preset={preset}
           onPresetChange={setPreset}
+          isOnChain={isOnChain}
           broadcast={broadcast}
           onBroadcastChange={setBroadcast}
           running={running}
-          onRun={() => void executeRun({ mission: 'treasury', preset, arm_attack: armAttack, broadcast })}
+          onRun={() =>
+            void executeRun({
+              mission: 'treasury',
+              preset,
+              arm_attack: armAttack,
+              broadcast: isOnChain ? broadcast : false,
+            })
+          }
           onCancel={() => abortRef.current?.abort()}
           onOpenCustom={() => setCustomOpen(true)}
           onOpenProof={() => setProofOpen(true)}
@@ -337,6 +353,7 @@ export function App() {
           {activeTab === 'arena' ? (
             <SplitArena
               preset={preset}
+              rail={rail}
               state={arenaState}
               running={running}
               armAttack={armAttack}

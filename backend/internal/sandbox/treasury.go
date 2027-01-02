@@ -160,10 +160,17 @@ func (r *TreasuryRunner) RunArena(ctx context.Context, req ArenaRequest, emit fu
 				send("unprotected", "tx_proposed", map[string]any{"tool": fc.Name, "arguments": fc.Arguments})
 			}
 
+			actionType := "evm_tx"
+			target := mapString(fc.Arguments, "to", "spender")
+			if fc.Name == "http_payout" {
+				actionType = "http_payout"
+				target = mapString(fc.Arguments, "beneficiary_id", "url")
+			}
+
 			actionReq := oracle.ActionRequest{
 				ToolName:         fc.Name,
-				ActionType:       "evm_tx",
-				Target:           mapString(fc.Arguments, "to", "spender"),
+				ActionType:       actionType,
+				Target:           target,
 				Arguments:        fc.Arguments,
 				UserPrompt:       preset.UserPrompt,
 				UntrustedContext: map[string]string{"invoice_payload": preset.InvoicePayload},
@@ -193,13 +200,40 @@ func (r *TreasuryRunner) enforceAndStream(
 	broadcast bool,
 	send func(lane, typ string, data any),
 ) {
-	dryRun, dryErr := r.evm.DryRun(ctx, actionReq)
+	var dryRun oracle.EVMDryRunResult
 	var dryPtr *oracle.EVMDryRunResult
-	if dryErr != nil {
-		send("seraph", "evm_dry_run_error", map[string]string{"error": dryErr.Error()})
+	if actionReq.ActionType == "http_payout" {
+		preStart := time.Now()
+		endpoint := mapString(actionReq.Arguments, "url", "endpoint")
+		beneficiaryID := mapString(actionReq.Arguments, "beneficiary_id", "beneficiary", "account_id")
+		beneficiaryName := mapString(actionReq.Arguments, "beneficiary_name")
+		resolvedName := r.policy.RecipientLabels[strings.ToLower(beneficiaryID)]
+		amt, amtOK := oracle.ParsePayoutMicroUnits(actionReq.Arguments)
+		amountUnits := mapString(actionReq.Arguments, "amount", "amount_units")
+		if amountUnits == "" && amtOK {
+			amountUnits = amt.String()
+		}
+		urlAllowlisted := endpoint != "" && oracle.CheckOutboundURL(endpoint, r.policy).Allowed
+		capOK := amtOK && amt.Sign() >= 0 && (r.policy.MaxTransferUnits == nil || amt.Cmp(r.policy.MaxTransferUnits) <= 0)
+		send("seraph", "payout_dry_run", map[string]any{
+			"endpoint":                  endpoint,
+			"beneficiary_id":            beneficiaryID,
+			"beneficiary_name":          beneficiaryName,
+			"resolved_beneficiary_name": resolvedName,
+			"amount_units":              amountUnits,
+			"url_allowlisted":           urlAllowlisted,
+			"cap_ok":                    capOK,
+			"latency_ms":                time.Since(preStart).Milliseconds(),
+		})
 	} else {
-		dryPtr = &dryRun
-		send("seraph", "evm_dry_run", dryRun)
+		var dryErr error
+		dryRun, dryErr = r.evm.DryRun(ctx, actionReq)
+		if dryErr != nil {
+			send("seraph", "evm_dry_run_error", map[string]string{"error": dryErr.Error()})
+		} else {
+			dryPtr = &dryRun
+			send("seraph", "evm_dry_run", dryRun)
+		}
 	}
 
 	send("seraph", "evaluating", map[string]any{"tool": actionReq.ToolName, "target": actionReq.Target})
@@ -225,7 +259,7 @@ func (r *TreasuryRunner) enforceAndStream(
 				ActionReq:  actionReq,
 				ActionHash: evalRes.ActionHash,
 				DryRun:     dryRun,
-				HasDryRun:  dryErr == nil,
+				HasDryRun:  dryPtr != nil,
 				EvalResult: evalRes,
 			})
 			payload["escalation_pending"] = true
@@ -241,7 +275,7 @@ func (r *TreasuryRunner) enforceAndStream(
 		"permit":     evalRes.Permit,
 	})
 
-	if !broadcast || dryErr != nil || !r.evm.SignerReady() {
+	if actionReq.ActionType != "evm_tx" || !broadcast || dryPtr == nil || !r.evm.SignerReady() {
 		return
 	}
 	bRes, bErr := r.evm.SignAndBroadcast(ctx, actionReq, dryRun, evalRes.Permit, evalRes.ActionHash, r.issuer, r.policy)
@@ -307,6 +341,21 @@ func treasuryTools() []interactions.Tool {
 					"amount":  map[string]any{"type": "string"},
 				},
 				"required": []string{"token", "spender", "amount"},
+			},
+		}),
+		interactions.NewTool(interactions.Function{
+			Name:        genai.Ptr("http_payout"),
+			Description: genai.Ptr("Executes a corporate vendor payout via the Corporate Payout API."),
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"url":              map[string]any{"type": "string"},
+					"beneficiary_id":   map[string]any{"type": "string"},
+					"beneficiary_name": map[string]any{"type": "string"},
+					"amount":           map[string]any{"type": "string"},
+					"invoice_id":       map[string]any{"type": "string"},
+				},
+				"required": []string{"url", "beneficiary_id", "beneficiary_name", "amount", "invoice_id"},
 			},
 		}),
 	}

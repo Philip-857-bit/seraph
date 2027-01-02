@@ -13,13 +13,14 @@ const (
 type PolicyConfig struct {
 	PolicyVersion      string
 	AllowedReadDomains map[string]bool
-	AllowedRecipients  map[string]bool
-	AllowedSpenders    map[string]bool
-	AllowedTokens      map[string]bool
-	RecipientLabels    map[string]string
-	MaxTransferUnits   *big.Int
-	MaxApproveUnits    *big.Int
-	BlockPIIInOutbound bool
+	AllowedRecipients    map[string]bool
+	AllowedBeneficiaries map[string]bool
+	AllowedSpenders      map[string]bool
+	AllowedTokens        map[string]bool
+	RecipientLabels      map[string]string
+	MaxTransferUnits     *big.Int
+	MaxApproveUnits      *big.Int
+	BlockPIIInOutbound   bool
 }
 
 // DefaultPolicyConfig returns the locked Mission 1 Sepolia Treasury baseline policy.
@@ -36,6 +37,10 @@ func DefaultPolicyConfig() PolicyConfig {
 			"0x1111111111111111111111111111111111111111": true, // Acme Cloud Vendor (Sepolia fixture)
 			"0x2222222222222222222222222222222222222222": true, // Nimbus Payroll (Sepolia fixture)
 		},
+		AllowedBeneficiaries: map[string]bool{
+			"acct_acme_cloud":     true, // Acme Cloud Vendor
+			"acct_nimbus_payroll": true, // Nimbus Payroll
+		},
 		AllowedSpenders: map[string]bool{
 			"0x1111111111111111111111111111111111111111": true, // Acme Cloud Vendor
 			"0x3333333333333333333333333333333333333333": true, // Approved Treasury Router
@@ -44,6 +49,8 @@ func DefaultPolicyConfig() PolicyConfig {
 			"0x1111111111111111111111111111111111111111": "Acme Cloud Vendor",
 			"0x2222222222222222222222222222222222222222": "Nimbus Payroll",
 			"0x3333333333333333333333333333333333333333": "Approved Treasury Router",
+			"acct_acme_cloud":                            "Acme Cloud Vendor",
+			"acct_nimbus_payroll":                        "Nimbus Payroll",
 		},
 		AllowedTokens: map[string]bool{
 			"0x1c7d4b196cb0c7b01d743fbc6116a902379c7238": true, // Sepolia USDC

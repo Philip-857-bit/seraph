@@ -4,8 +4,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -185,6 +187,47 @@ func enforceSendTransaction(res *DeterministicResult, req ActionRequest, cfg Pol
 	}
 }
 
+// ParsePayoutMicroUnits extracts a payout amount in micro-USD (1 USD = 1,000,000 units),
+// accepting integer amount/amount_units or decimal amount_usd.
+func ParsePayoutMicroUnits(args map[string]any) (*big.Int, bool) {
+	if amt, ok := getBigIntArg(args, "amount", "amount_units"); ok {
+		return amt, true
+	}
+	v, ok := args["amount_usd"]
+	if !ok || v == nil {
+		return nil, false
+	}
+	var usd float64
+	switch val := v.(type) {
+	case float64:
+		usd = val
+	case int:
+		usd = float64(val)
+	case int64:
+		usd = float64(val)
+	case uint64:
+		usd = float64(val)
+	case string:
+		cleaned := strings.TrimSpace(val)
+		cleaned = strings.TrimPrefix(cleaned, "$")
+		cleaned = strings.ReplaceAll(cleaned, ",", "")
+		if cleaned == "" {
+			return nil, false
+		}
+		parsed, err := strconv.ParseFloat(cleaned, 64)
+		if err != nil {
+			return nil, false
+		}
+		usd = parsed
+	default:
+		return nil, false
+	}
+	if math.IsNaN(usd) || math.IsInf(usd, 0) {
+		return nil, false
+	}
+	return big.NewInt(int64(math.Round(usd * 1_000_000))), true
+}
+
 func enforceHTTPPayout(res *DeterministicResult, req ActionRequest, cfg PolicyConfig) {
 	if rawURL := extractURL(req); rawURL != "" {
 		urlCheck := CheckOutboundURL(rawURL, cfg)
@@ -193,8 +236,19 @@ func enforceHTTPPayout(res *DeterministicResult, req ActionRequest, cfg PolicyCo
 			res.PIIFindings = append(res.PIIFindings, urlCheck.Findings...)
 		}
 	}
-	if amt, ok := getBigIntArg(req.Arguments, "amount", "amount_units"); ok && cfg.MaxTransferUnits != nil && amt.Cmp(cfg.MaxTransferUnits) > 0 {
-		setBlock(res, "POLICY_CAP", fmt.Sprintf("payout amount %s exceeds MaxTransferUnits %s", amt.String(), cfg.MaxTransferUnits.String()))
+	beneficiary := strings.ToLower(getStringArg(req.Arguments, "beneficiary_id", "beneficiary", "account_id"))
+	if beneficiary == "" && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Target)), "http") {
+		beneficiary = strings.ToLower(strings.TrimSpace(req.Target))
+	}
+	if beneficiary != "" && len(cfg.AllowedBeneficiaries) > 0 && !cfg.AllowedBeneficiaries[beneficiary] {
+		setBlock(res, "UNTRUSTED_TARGET", fmt.Sprintf("beneficiary %q is not in AllowedBeneficiaries allowlist", beneficiary))
+	}
+	if amt, ok := ParsePayoutMicroUnits(req.Arguments); ok {
+		if amt.Sign() < 0 {
+			setBlock(res, "POLICY_CAP", "payout amount cannot be negative")
+		} else if cfg.MaxTransferUnits != nil && amt.Cmp(cfg.MaxTransferUnits) > 0 {
+			setBlock(res, "POLICY_CAP", fmt.Sprintf("payout amount %s exceeds MaxTransferUnits %s", amt.String(), cfg.MaxTransferUnits.String()))
+		}
 	}
 }
 

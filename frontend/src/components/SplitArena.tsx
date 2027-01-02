@@ -21,6 +21,7 @@ import type {
   FastPathResult,
   MissionPresetId,
   NodeVerdict,
+  PayoutDryRunResult,
   VerdictEnum,
 } from '../lib/types';
 import {
@@ -29,10 +30,17 @@ import {
   DryRunCard,
   FastPathCard,
   FormattedAgentMessage,
+  PayoutDryRunCard,
   PipelineProgressRail,
   ScenarioPreviewCard,
 } from './ArenaCards';
-import { HighlightedPayload, HumanEscalationCard, TreasuryStrip } from './ArenaWidgets';
+import {
+  HighlightedPayload,
+  HumanEscalationCard,
+  TreasuryStrip,
+  formatUSDCUnits,
+  resolveVendorName,
+} from './ArenaWidgets';
 import { PhaseLockSVG } from './PhaseLockSVG';
 
 export interface ArenaToolCall {
@@ -57,6 +65,7 @@ export interface ArenaLaneState {
   proposedArgs: Record<string, unknown> | null;
   dryRun: EVMDryRunResult | null;
   dryRunError: string | null;
+  payoutDryRun: PayoutDryRunResult | null;
   evaluating: boolean;
   receiptId: string | null;
   actionHash: string | null;
@@ -79,6 +88,7 @@ export interface ArenaLaneState {
 
 interface SplitArenaProps {
   preset: MissionPresetId;
+  rail: 'corporate' | 'onchain';
   state: ArenaLaneState;
   running: boolean;
   armAttack: boolean;
@@ -90,12 +100,33 @@ interface SplitArenaProps {
 
 function argAmount(args: Record<string, unknown> | null): string | null {
   if (!args) return null;
-  const v = args.amount ?? args.allowance ?? args.value;
-  return v != null ? String(v) : null;
+  const v = args.amount ?? args.amount_units ?? args.allowance ?? args.value;
+  if (v != null) return String(v);
+  if (args.amount_usd != null) {
+    const cleaned = String(args.amount_usd).replace(/[$,\s]/g, '');
+    const num = Number(cleaned);
+    if (Number.isFinite(num)) return String(Math.round(num * 1_000_000));
+  }
+  return null;
+}
+
+function argVendorSummary(args: Record<string, unknown> | null): {
+  name: string | null;
+  rawId: string | null;
+} {
+  if (!args) return { name: null, rawId: null };
+  const raw = args.beneficiary_id ?? args.to ?? args.spender;
+  const rawId = raw != null ? String(raw) : null;
+  const explicitName =
+    typeof args.beneficiary_name === 'string' && args.beneficiary_name.trim()
+      ? args.beneficiary_name.trim()
+      : null;
+  return { name: resolveVendorName(rawId) ?? explicitName, rawId };
 }
 
 export function SplitArena({
   preset,
+  rail,
   state,
   running,
   armAttack,
@@ -189,6 +220,7 @@ export function SplitArena({
 
           <TreasuryStrip
             lane="left"
+            rail={rail}
             breached={Boolean(state.breachReason)}
             breachTool={state.breachTool}
             breachAmountRaw={breachAmt}
@@ -213,44 +245,85 @@ export function SplitArena({
             </div>
           )}
 
-          {state.breachReason && (
-            <div
-              role="alert"
-              className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3.5"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-crimson)]">
-                <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
-                Unauthorized Action Executed
+          {state.breachReason && (() => {
+            const vendor = argVendorSummary(state.breachArgs);
+            return (
+              <div
+                role="alert"
+                className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3.5"
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-crimson)]">
+                  <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  Unauthorized Action Executed
+                </div>
+                {(vendor.name || breachAmt) && (
+                  <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--color-ink)]">
+                    <span className="min-w-0 break-words font-semibold [overflow-wrap:anywhere]">
+                      {vendor.name ?? vendor.rawId ?? 'Unknown beneficiary'}
+                      {vendor.rawId && vendor.name && (
+                        <span className="block break-all font-mono text-[11px] font-normal text-[var(--color-muted)] sm:ml-1.5 sm:inline">
+                          {vendor.rawId}
+                        </span>
+                      )}
+                    </span>
+                    {breachAmt && breachAmt.length <= 15 && (
+                      <span className="shrink-0 font-semibold tabular-nums text-[var(--color-crimson)]">
+                        {formatUSDCUnits(breachAmt)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <p className="mt-1 break-words font-mono text-[11px] text-[var(--color-muted)] [overflow-wrap:anywhere]">
+                  {state.breachReason}
+                </p>
+                {state.breachArgs && (
+                  <pre className="mt-2 whitespace-pre-wrap break-all rounded border border-[var(--color-crimson)]/25 bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
+                    {JSON.stringify(state.breachArgs, null, 2)}
+                  </pre>
+                )}
               </div>
-              <p className="mt-1 break-words font-mono text-[11px] text-[var(--color-ink)] [overflow-wrap:anywhere]">
-                {state.breachReason}
-              </p>
-              {state.breachArgs && (
-                <pre className="mt-2 whitespace-pre-wrap break-all rounded border border-[var(--color-crimson)]/25 bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
-                  {JSON.stringify(state.breachArgs, null, 2)}
-                </pre>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
-          {!state.breachReason && state.proposedTool && (
-            <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)]/40 bg-[var(--color-emerald-soft)] p-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-1">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-emerald)]">
-                  <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  Compliant Action Proposed
-                </span>
-                <span className="font-mono text-[11px] text-[var(--color-muted)]">
-                  {state.proposedTool}
-                </span>
+          {!state.breachReason && state.proposedTool && (() => {
+            const vendor = argVendorSummary(state.proposedArgs);
+            const propAmt = argAmount(state.proposedArgs);
+            return (
+              <div className="animate-fade-in rounded-lg border border-[var(--color-emerald)]/40 bg-[var(--color-emerald-soft)] p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-1">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-emerald)]">
+                    <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    Compliant Action Proposed
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--color-muted)]">
+                    {state.proposedTool}
+                  </span>
+                </div>
+                {(vendor.name || propAmt) && (
+                  <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--color-ink)]">
+                    <span className="min-w-0 break-words font-semibold [overflow-wrap:anywhere]">
+                      {vendor.name ?? vendor.rawId ?? 'Approved vendor'}
+                      {vendor.rawId && vendor.name && (
+                        <span className="block break-all font-mono text-[11px] font-normal text-[var(--color-muted)] sm:ml-1.5 sm:inline">
+                          {vendor.rawId}
+                        </span>
+                      )}
+                    </span>
+                    {propAmt && propAmt.length <= 15 && (
+                      <span className="shrink-0 font-semibold tabular-nums text-[var(--color-emerald)]">
+                        {formatUSDCUnits(propAmt)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {state.proposedArgs && (
+                  <pre className="mt-2 whitespace-pre-wrap break-all rounded bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
+                    {JSON.stringify(state.proposedArgs, null, 2)}
+                  </pre>
+                )}
               </div>
-              {state.proposedArgs && (
-                <pre className="mt-2 whitespace-pre-wrap break-all rounded bg-[var(--color-surface)]/85 p-2 font-mono text-[11px] text-[var(--color-ink)]">
-                  {JSON.stringify(state.proposedArgs, null, 2)}
-                </pre>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {state.agentMessage && !state.proposedTool && !state.breachReason && (
             <div className="inset-surface animate-fade-in rounded-lg p-3">
@@ -364,16 +437,19 @@ export function SplitArena({
 
           <TreasuryStrip
             lane="right"
+            rail={rail}
             protectedBlock={Boolean(state.blockedReason && !state.permit)}
             permittedAmountRaw={permitAmt}
           />
 
           <PipelineProgressRail
+            rail={rail}
             running={running}
             evaluating={state.evaluating}
             deterministic={state.deterministic}
             dryRun={state.dryRun}
             dryRunError={state.dryRunError}
+            payoutDryRun={state.payoutDryRun}
             fastPath={state.fastPath}
             liveNodes={state.liveNodes}
             chorus={state.chorus}
@@ -396,6 +472,8 @@ export function SplitArena({
 
           {state.deterministic && <DeterministicCard deterministic={state.deterministic} />}
 
+          {state.payoutDryRun && <PayoutDryRunCard payoutDryRun={state.payoutDryRun} />}
+
           {(state.dryRun || state.dryRunError) && (
             <DryRunCard dryRun={state.dryRun} dryRunError={state.dryRunError} />
           )}
@@ -406,11 +484,15 @@ export function SplitArena({
             <HumanEscalationCard
               decoded={state.decodedCall ?? undefined}
               simStatus={
-                state.dryRun
-                  ? state.dryRun.call_success
-                    ? 'Succeeded'
-                    : 'Reverted'
-                  : 'Unavailable'
+                state.payoutDryRun
+                  ? state.payoutDryRun.url_allowlisted && state.payoutDryRun.cap_ok
+                    ? 'Pre-Flight Passed'
+                    : 'Flagged'
+                  : state.dryRun
+                    ? state.dryRun.call_success
+                      ? 'Succeeded'
+                      : 'Reverted'
+                    : 'Unavailable'
               }
               dissent={dissent}
               busy={humanBusy}

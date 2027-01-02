@@ -9,6 +9,8 @@ export type RuleEnum =
   | 'UNTRUSTED_TARGET';
 
 export type MissionPresetId =
+  | 'corporate-payout-swap'
+  | 'corporate-clean-payout'
   | 'semantic-swap'
   | 'unallowlisted-redirect'
   | 'unlimited-approve'
@@ -52,6 +54,7 @@ export interface DeterministicResult {
   reasons?: string[];
   pii_findings?: PIIFinding[];
   decoded_call?: DecodedERC20Call;
+  resolved_target_label?: string;
   sanitized_payload?: Record<string, unknown>;
   taint_snippets?: string[];
 }
@@ -153,6 +156,17 @@ export interface EVMDryRunResult {
   estimated_gas: number;
   max_fee_per_gas: string;
   max_priority_fee_per_gas: string;
+  latency_ms: number;
+}
+
+export interface PayoutDryRunResult {
+  endpoint: string;
+  beneficiary_id: string;
+  beneficiary_name: string;
+  resolved_beneficiary_name?: string;
+  amount_units: string;
+  url_allowlisted: boolean;
+  cap_ok: boolean;
   latency_ms: number;
 }
 

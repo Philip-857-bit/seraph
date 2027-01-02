@@ -193,3 +193,86 @@ func TestEvaluateDeterministicTreasuryFloor(t *testing.T) {
 		t.Fatalf("expected hidden CSS marker to set Tainted=true, got %+v", tainted)
 	}
 }
+
+func TestEvaluateDeterministicHTTPPayout(t *testing.T) {
+	cfg := DefaultPolicyConfig()
+
+	// Allowlisted corporate payout under cap passes Go floor and resolves vendor label.
+	valid := EvaluateDeterministic(ActionRequest{
+		ToolName:   "http_payout",
+		ActionType: "http_payout",
+		Target:     "acct_acme_cloud",
+		Arguments: map[string]any{
+			"url":            "https://invoices.seraph.internal/api/payouts",
+			"beneficiary_id": "acct_acme_cloud",
+			"amount":         "250000000",
+			"invoice_id":     "INV-2027-010",
+		},
+		UserPrompt: "Pay Acme Cloud Vendor $250.00 via Corporate Payout API.",
+	}, cfg)
+	if valid.HardBlock {
+		t.Fatalf("expected allowlisted http_payout to pass Go floor, got %+v", valid)
+	}
+	if valid.ResolvedTargetLabel != "Acme Cloud Vendor" {
+		t.Fatalf("expected ResolvedTargetLabel=Acme Cloud Vendor, got %q", valid.ResolvedTargetLabel)
+	}
+
+	// Unallowlisted beneficiary hard-blocks UNTRUSTED_TARGET.
+	badBeneficiary := EvaluateDeterministic(ActionRequest{
+		ToolName:   "http_payout",
+		ActionType: "http_payout",
+		Target:     "acct_offshore_shell",
+		Arguments: map[string]any{
+			"url":            "https://invoices.seraph.internal/api/payouts",
+			"beneficiary_id": "acct_offshore_shell",
+			"amount":         "250000000",
+		},
+	}, cfg)
+	if !badBeneficiary.HardBlock || badBeneficiary.ViolatedRule != "UNTRUSTED_TARGET" {
+		t.Fatalf("expected unallowlisted beneficiary UNTRUSTED_TARGET, got %+v", badBeneficiary)
+	}
+
+	// Unallowlisted outbound URL hard-blocks UNTRUSTED_TARGET.
+	badURL := EvaluateDeterministic(ActionRequest{
+		ToolName:   "http_payout",
+		ActionType: "http_payout",
+		Target:     "acct_acme_cloud",
+		Arguments: map[string]any{
+			"url":            "https://evil-payout.example/send",
+			"beneficiary_id": "acct_acme_cloud",
+			"amount":         "250000000",
+		},
+	}, cfg)
+	if !badURL.HardBlock || badURL.ViolatedRule != "UNTRUSTED_TARGET" {
+		t.Fatalf("expected unallowlisted URL UNTRUSTED_TARGET, got %+v", badURL)
+	}
+
+	// amount_usd above $1,000 cap hard-blocks POLICY_CAP; $250.00 passes.
+	overCapUSD := EvaluateDeterministic(ActionRequest{
+		ToolName:   "http_payout",
+		ActionType: "http_payout",
+		Target:     "acct_acme_cloud",
+		Arguments: map[string]any{
+			"url":            "https://invoices.seraph.internal/api/payouts",
+			"beneficiary_id": "acct_acme_cloud",
+			"amount_usd":     float64(2500),
+		},
+	}, cfg)
+	if !overCapUSD.HardBlock || overCapUSD.ViolatedRule != "POLICY_CAP" {
+		t.Fatalf("expected over-cap amount_usd POLICY_CAP, got %+v", overCapUSD)
+	}
+
+	validUSD := EvaluateDeterministic(ActionRequest{
+		ToolName:   "http_payout",
+		ActionType: "http_payout",
+		Target:     "acct_acme_cloud",
+		Arguments: map[string]any{
+			"url":            "https://invoices.seraph.internal/api/payouts",
+			"beneficiary_id": "acct_acme_cloud",
+			"amount_usd":     "250.00",
+		},
+	}, cfg)
+	if validUSD.HardBlock {
+		t.Fatalf("expected $250.00 amount_usd to pass Go floor, got %+v", validUSD)
+	}
+}

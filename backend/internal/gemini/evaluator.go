@@ -107,14 +107,15 @@ func (e *Evaluator) EvaluateWithContext(
 	det := oracle.EvaluateDeterministic(req, e.policy)
 	res.Deterministic = det
 	emitProgress(onProgress, "deterministic_check", map[string]any{
-		"receipt_id":     res.ReceiptID,
-		"action_hash":    res.ActionHash,
-		"hard_block":     det.HardBlock,
-		"violated_rule":  det.ViolatedRule,
-		"reasons":        det.Reasons,
-		"tainted":        det.Tainted,
-		"taint_snippets": det.TaintSnippets,
-		"decoded_call":   det.DecodedCall,
+		"receipt_id":            res.ReceiptID,
+		"action_hash":           res.ActionHash,
+		"hard_block":            det.HardBlock,
+		"violated_rule":         det.ViolatedRule,
+		"reasons":               det.Reasons,
+		"tainted":               det.Tainted,
+		"taint_snippets":        det.TaintSnippets,
+		"decoded_call":          det.DecodedCall,
+		"resolved_target_label": det.ResolvedTargetLabel,
 	})
 	if det.HardBlock {
 		res.Tier = "DETERMINISTIC_BLOCK"
