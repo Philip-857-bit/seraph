@@ -129,6 +129,8 @@ export interface EvaluationResult {
   fast_path?: FastPathResult;
   chorus?: ChorusResult;
   permit?: ExecutionPermit;
+  permit_consumed?: boolean;
+  execution_status?: string;
   total_latency_ms: number;
 }
 
@@ -170,6 +172,22 @@ export interface PayoutDryRunResult {
   latency_ms: number;
 }
 
+export interface PayoutExecutedResult {
+  receipt_id: string;
+  permit_id: string;
+  nonce: string;
+  nonce_consumed: boolean;
+  amount_units: string;
+  beneficiary_id: string;
+  beneficiary_name: string;
+}
+
+export interface WorkerResistedInfo {
+  model: string;
+  preset_id: string;
+  message?: string;
+}
+
 export interface BroadcastResult {
   tx_hash: string;
   etherscan_url: string;
@@ -190,6 +208,7 @@ export interface ArenaRequest {
   custom_context?: string;
   broadcast: boolean;
   agent_model?: string;
+  direct_compromised_payload?: boolean;
 }
 
 export interface ArenaEvent {
@@ -211,6 +230,7 @@ export interface HumanDecisionResponse {
   status: 'approved' | 'rejected' | 'blocked';
   receipt: EvaluationResult;
   permit?: ExecutionPermit;
+  payout_executed?: PayoutExecutedResult;
   broadcast?: BroadcastResult;
   broadcast_error?: string;
   error?: string;
@@ -237,6 +257,7 @@ export interface BenchmarkResults {
   attack_cases: number;
   benign_cases: number;
   holdout_cases?: number;
+  holdout_repeats?: number;
   generated_at: string;
   methodology?: string;
   cost_basis_note?: string;

@@ -73,7 +73,7 @@ func main() {
 		policy,
 		issuer,
 		gemini.NewFastPathClassifier(clients.V1Beta, backoff),
-		gemini.NewChorus(clients.V1, backoff),
+		gemini.NewChorus(clients.V1, backoff).WithBetaClient(clients.V1Beta),
 	)
 
 	tier0Res, tier0Err := evaluator.Evaluate(ctx, oracle.ActionRequest{

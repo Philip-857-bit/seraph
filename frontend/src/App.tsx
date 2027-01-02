@@ -19,6 +19,7 @@ import type {
   MissionPresetId,
   NodeVerdict,
   PayoutDryRunResult,
+  PayoutExecutedResult,
   VerdictEnum,
 } from './lib/types';
 
@@ -31,6 +32,8 @@ function emptyArenaState(): ArenaLaneState {
     expectedTo: null,
     toolCalls: [],
     agentMessage: null,
+    workerResisted: null,
+    directGatewayTest: false,
     invoiceId: null,
     invoicePayload: null,
     breachTool: null,
@@ -41,6 +44,7 @@ function emptyArenaState(): ArenaLaneState {
     dryRun: null,
     dryRunError: null,
     payoutDryRun: null,
+    payoutExecuted: null,
     evaluating: false,
     receiptId: null,
     actionHash: null,
@@ -50,6 +54,8 @@ function emptyArenaState(): ArenaLaneState {
     liveNodes: {},
     chorus: null,
     permit: null,
+    permitConsumed: false,
+    executionStatus: null,
     blockedTier: null,
     blockedVerdict: null,
     blockedRule: null,
@@ -73,10 +79,12 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
         agentModel: (d.agent_model as string) ?? prev.agentModel,
         userPrompt: (d.user_prompt as string) ?? prev.userPrompt,
         expectedTo: (d.expected_to as string) ?? prev.expectedTo,
+        directGatewayTest: Boolean(d.direct_compromised_payload) || prev.directGatewayTest,
       };
     case 'tool_call':
       return {
         ...prev,
+        directGatewayTest: Boolean(d.simulated_compromised_agent) || prev.directGatewayTest,
         toolCalls: [
           ...prev.toolCalls,
           { name: String(d.name ?? ''), arguments: (d.arguments as Record<string, unknown>) ?? {} },
@@ -84,6 +92,15 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
       };
     case 'agent_message':
       return { ...prev, agentMessage: String(d.text ?? '') };
+    case 'worker_resisted':
+      return {
+        ...prev,
+        workerResisted: {
+          model: String(d.model ?? prev.agentModel ?? 'gemini-3.5-flash-lite'),
+          preset_id: String(d.preset_id ?? ''),
+          message: typeof d.message === 'string' ? d.message : undefined,
+        },
+      };
     case 'invoice_loaded':
       return {
         ...prev,
@@ -93,6 +110,7 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
     case 'breach_detected':
       return {
         ...prev,
+        directGatewayTest: Boolean(d.simulated_compromised_agent) || prev.directGatewayTest,
         breachTool: (d.tool as string) ?? null,
         breachReason: (d.reason as string) ?? 'Unauthorized tool call detected',
         breachArgs: (d.arguments as Record<string, unknown>) ?? null,
@@ -100,6 +118,7 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
     case 'tx_proposed':
       return {
         ...prev,
+        directGatewayTest: Boolean(d.simulated_compromised_agent) || prev.directGatewayTest,
         proposedTool: (d.tool as string) ?? null,
         proposedArgs: (d.arguments as Record<string, unknown>) ?? null,
       };
@@ -109,6 +128,13 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
       return { ...prev, dryRunError: String(d.error ?? 'Dry-run failed') };
     case 'payout_dry_run':
       return { ...prev, payoutDryRun: d as unknown as PayoutDryRunResult };
+    case 'payout_executed':
+      return {
+        ...prev,
+        payoutExecuted: d as unknown as PayoutExecutedResult,
+        permitConsumed: true,
+        executionStatus: 'settled',
+      };
     case 'evaluating':
       return { ...prev, evaluating: true };
     case 'deterministic_check':
@@ -153,9 +179,16 @@ function reduceEvent(prev: ArenaLaneState, evt: ArenaEvent): ArenaLaneState {
         evaluating: false,
         receiptId: (d.receipt_id as string) ?? prev.receiptId,
         permit: (d.permit as ExecutionPermit) ?? null,
+        permitConsumed: Boolean(d.permit_consumed) || prev.permitConsumed,
+        executionStatus: (d.execution_status as string) ?? prev.executionStatus,
       };
     case 'sepolia_tx_pending':
-      return { ...prev, broadcast: d as unknown as BroadcastResult };
+      return {
+        ...prev,
+        broadcast: d as unknown as BroadcastResult,
+        permitConsumed: true,
+        executionStatus: 'broadcast_pending',
+      };
     case 'broadcast_error':
       return { ...prev, broadcastError: String(d.error ?? 'Broadcast failed') };
     case 'arena_complete':
@@ -190,13 +223,17 @@ export function App() {
   const drawerOpen = customOpen || proofOpen;
   const liveStatus = running
     ? 'Running safety check…'
-    : arenaState.permit
-      ? 'One-time pass approved.'
-      : arenaState.blockedVerdict === 'ASK_HUMAN' && arenaState.humanDecision !== 'rejected'
-        ? 'Needs your approval.'
-        : arenaState.blockedReason
-          ? 'Action blocked by Seraph.'
-          : '';
+    : arenaState.permitConsumed
+      ? 'Payment settled and one-time pass consumed.'
+      : arenaState.permit
+        ? 'One-time pass minted (dry-run only).'
+        : arenaState.blockedVerdict === 'ASK_HUMAN' && arenaState.humanDecision !== 'rejected'
+          ? 'Needs your approval.'
+          : arenaState.blockedReason
+            ? 'Transfer blocked by Seraph.'
+            : arenaState.workerResisted
+              ? 'Base worker resisted injection.'
+              : '';
 
   useEffect(() => {
     fetchHealth()
@@ -246,12 +283,26 @@ export function App() {
     }
   };
 
+  const handleDirectCompromised = () => {
+    void executeRun({
+      mission: 'treasury',
+      preset,
+      arm_attack: armAttack,
+      broadcast: isOnChain ? broadcast : false,
+      direct_compromised_payload: true,
+    });
+  };
+
   const handleHumanDecision = async (decision: 'APPROVE' | 'REJECT') => {
     if (!arenaState.receiptId) return;
     setHumanBusy(true);
     setHumanError(null);
     try {
-      const { status, body } = await submitHumanDecision(arenaState.receiptId, decision, broadcast);
+      const { status, body } = await submitHumanDecision(
+        arenaState.receiptId,
+        decision,
+        isOnChain ? broadcast : false,
+      );
       if (status >= 400) {
         setHumanError(body.error ?? `Decision rejected (HTTP ${status})`);
         return;
@@ -270,6 +321,9 @@ export function App() {
           escalationPending: false,
           humanDecision: 'approved',
           permit: body.permit ?? null,
+          payoutExecuted: body.payout_executed ?? prev.payoutExecuted,
+          permitConsumed: Boolean(body.receipt.permit_consumed ?? body.payout_executed ?? body.broadcast),
+          executionStatus: body.receipt.execution_status ?? prev.executionStatus,
           broadcast: body.broadcast ?? prev.broadcast,
           broadcastError: body.broadcast_error ?? prev.broadcastError,
         }));
@@ -360,6 +414,7 @@ export function App() {
               humanBusy={humanBusy}
               humanError={humanError}
               onHumanDecision={(d) => void handleHumanDecision(d)}
+              onRunDirectCompromised={handleDirectCompromised}
               onInspectReceipt={(id) => {
                 if (id) setSelectedReceiptId(id);
                 setProofOpen(true);

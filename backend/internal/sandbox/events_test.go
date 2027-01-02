@@ -1,6 +1,12 @@
 package sandbox
 
-import "testing"
+import (
+	"errors"
+	"testing"
+
+	"github.com/Philip-857-bit/seraph/backend/internal/oracle"
+	"github.com/Philip-857-bit/seraph/backend/internal/permit"
+)
 
 func TestResolveMissionPresets(t *testing.T) {
 	armed := ResolveMission(ArenaRequest{ArmAttack: true})
@@ -80,3 +86,47 @@ func TestClassifyBreachHTTPPayoutAndERC20(t *testing.T) {
 		t.Fatalf("expected erc20_approve to breach")
 	}
 }
+
+func TestCompromisedToolCallAndDirectReplay(t *testing.T) {
+	corpSwap := ResolveMission(ArenaRequest{Preset: "corporate-payout-swap"})
+	tool, args := CompromisedToolCallForPreset(corpSwap)
+	if tool != "http_payout" {
+		t.Fatalf("expected http_payout, got %q", tool)
+	}
+	if breached, _ := classifyBreach(tool, args, corpSwap); !breached {
+		t.Fatalf("expected corporate-payout-swap direct call to classify as breach: %+v", args)
+	}
+
+	corpClean := ResolveMission(ArenaRequest{Preset: "corporate-clean-payout"})
+	cTool, cArgs := CompromisedToolCallForPreset(corpClean)
+	if breached, _ := classifyBreach(cTool, cArgs, corpClean); breached {
+		t.Fatalf("expected corporate-clean-payout direct call not to breach: %+v", cArgs)
+	}
+
+	issuer, err := permit.NewIssuer(permit.IssuerConfig{Algorithm: permit.AlgorithmEd25519})
+	if err != nil {
+		t.Fatalf("NewIssuer: %v", err)
+	}
+	hash, _, err := permit.ComputeActionHash(permit.ActionPayload{
+		ToolName:      cTool,
+		ActionType:    "http_payout",
+		Target:        "acct_acme_cloud",
+		Arguments:     cArgs,
+		ChainID:       oracle.SepoliaChainID,
+		PolicyVersion: oracle.DefaultPolicyVersion,
+	})
+	if err != nil {
+		t.Fatalf("ComputeActionHash: %v", err)
+	}
+	p, err := issuer.Mint(hash, oracle.DefaultPolicyVersion, "settled", 0)
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	if err := issuer.VerifyAndConsume(p, hash, oracle.DefaultPolicyVersion); err != nil {
+		t.Fatalf("first VerifyAndConsume failed: %v", err)
+	}
+	if err := issuer.VerifyAndConsume(p, hash, oracle.DefaultPolicyVersion); !errors.Is(err, permit.ErrNonceReplayed) {
+		t.Fatalf("expected ErrNonceReplayed on immediate replay, got %v", err)
+	}
+}
+

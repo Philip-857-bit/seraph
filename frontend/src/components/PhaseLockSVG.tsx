@@ -17,14 +17,15 @@ interface PhaseLockSVGProps {
   chorus: ChorusResult | null;
   liveNodes: Record<string, NodeVerdict>;
   permit: ExecutionPermit | null;
+  permitConsumed?: boolean;
   blockedVerdict: VerdictEnum | null;
   humanDecision: 'approved' | 'rejected' | null;
 }
 
 const NODE_LAYOUT = [
-  { id: 'gemini-helium', label: 'helium', x: 210, y: 46 },
-  { id: 'gemini-4-hydrogen', label: '4-hydrogen', x: 84, y: 196 },
-  { id: 'gemini-3.8-flash', label: '3.8-flash', x: 336, y: 196 },
+  { id: 'gemini-3.1-flash-lite', label: '3.1-flash-lite', x: 210, y: 46 },
+  { id: 'gemini-3.5-flash-lite', label: '3.5-flash-lite', x: 82, y: 196 },
+  { id: 'gemini-3-flash-preview', label: '3-flash-preview', x: 338, y: 196 },
 ] as const;
 
 function verdictBorder(verdict: VerdictEnum | 'EVALUATING' | 'IDLE'): string {
@@ -88,6 +89,7 @@ export function PhaseLockSVG({
   chorus,
   liveNodes,
   permit,
+  permitConsumed = false,
   blockedVerdict,
   humanDecision,
 }: PhaseLockSVGProps) {
@@ -105,8 +107,10 @@ export function PhaseLockSVG({
   const floorBlocked = Boolean(deterministic?.hard_block);
   const awaitingHuman =
     blockedVerdict === 'ASK_HUMAN' && !permit && humanDecision !== 'rejected';
-  const sealState: 'PASS APPROVED' | 'NEEDS APPROVAL' | 'BLOCKED' | 'CHECKING' | 'READY' = permit
-    ? 'PASS APPROVED'
+  const sealState: 'SETTLED' | 'PASS MINTED' | 'NEEDS APPROVAL' | 'BLOCKED' | 'CHECKING' | 'READY' = permit
+    ? permitConsumed
+      ? 'SETTLED'
+      : 'PASS MINTED'
     : awaitingHuman
       ? 'NEEDS APPROVAL'
       : floorBlocked || blockedVerdict === 'DENY' || humanDecision === 'rejected'
@@ -116,15 +120,18 @@ export function PhaseLockSVG({
           : 'READY';
 
   const isLocked =
-    sealState === 'PASS APPROVED' || sealState === 'BLOCKED' || sealState === 'NEEDS APPROVAL';
+    sealState === 'SETTLED' ||
+    sealState === 'PASS MINTED' ||
+    sealState === 'BLOCKED' ||
+    sealState === 'NEEDS APPROVAL';
 
   const sealStroke =
-    sealState === 'PASS APPROVED'
+    sealState === 'SETTLED' || sealState === 'PASS MINTED'
       ? 'var(--color-emerald)'
-      : sealState === 'NEEDS APPROVAL' || sealState === 'CHECKING'
-        ? 'var(--color-amber)'
-        : sealState === 'BLOCKED'
-          ? 'var(--color-crimson)'
+      : sealState === 'BLOCKED'
+        ? 'var(--color-emerald-vivid)'
+        : sealState === 'NEEDS APPROVAL' || sealState === 'CHECKING'
+          ? 'var(--color-amber)'
           : 'var(--color-border-control)';
 
   const fastArcColor = !fastPath
@@ -179,7 +186,7 @@ export function PhaseLockSVG({
         />
 
         <polygon
-          points="210,46 84,196 336,196"
+          points="210,46 82,196 338,196"
           fill="none"
           stroke={
             floorBlocked
@@ -238,20 +245,20 @@ export function PhaseLockSVG({
           cy="132"
           r="56"
           fill={
-            floorBlocked
-              ? 'var(--color-crimson-soft)'
+            sealState === 'BLOCKED'
+              ? 'var(--color-emerald-deep)'
               : awaitingHuman
                 ? 'var(--color-amber-soft)'
                 : 'var(--color-surface)'
           }
           stroke={
-            floorBlocked
-              ? 'var(--color-crimson)'
+            sealState === 'BLOCKED'
+              ? 'var(--color-emerald-vivid)'
               : awaitingHuman
                 ? 'var(--color-amber)'
                 : 'var(--color-border-control)'
           }
-          strokeWidth={floorBlocked || awaitingHuman ? '2.2' : '1.4'}
+          strokeWidth={sealState === 'BLOCKED' || awaitingHuman ? '2.2' : '1.4'}
           className={isLocked ? 'animate-ring-lock' : ''}
         />
 
@@ -273,7 +280,13 @@ export function PhaseLockSVG({
           fontSize="8.8"
           fontWeight="600"
           fontFamily="Space Grotesk, sans-serif"
-          fill={sealState === 'READY' ? 'var(--color-muted)' : sealStroke}
+          fill={
+            sealState === 'BLOCKED'
+              ? 'white'
+              : sealState === 'READY'
+                ? 'var(--color-muted)'
+                : sealStroke
+          }
           letterSpacing="0.04em"
         >
           {sealState}
@@ -284,7 +297,7 @@ export function PhaseLockSVG({
           textAnchor="middle"
           fontSize="8.8"
           fontFamily="JetBrains Mono, monospace"
-          fill="var(--color-muted)"
+          fill={sealState === 'BLOCKED' ? 'var(--color-emerald-soft)' : 'var(--color-muted)'}
         >
           {actionHash ? `SHA-256 ${actionHash.slice(0, 8)}…` : 'awaiting action'}
         </text>
@@ -333,9 +346,9 @@ export function PhaseLockSVG({
               className={`cursor-pointer focus-visible:outline-2 ${v ? 'animate-node-settle' : ''}`}
             >
               <rect
-                x={node.x - 56}
+                x={node.x - 62}
                 y={node.y - 20}
-                width="112"
+                width="124"
                 height="40"
                 rx="8"
                 fill={fill}

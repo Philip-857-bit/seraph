@@ -17,9 +17,10 @@ import (
 
 // Chorus runs parallel stateless 3-node verification with Sticky Security Veto.
 type Chorus struct {
-	client  *genai.Client
-	models  []string
-	backoff BackoffConfig
+	client     *genai.Client
+	betaClient *genai.Client
+	models     []string
+	backoff    BackoffConfig
 }
 
 // NewChorus constructs a 3-node verifier chorus using the v1 Interactions client.
@@ -29,6 +30,12 @@ func NewChorus(v1Client *genai.Client, backoff BackoffConfig) *Chorus {
 		models:  ChorusModels(),
 		backoff: backoff,
 	}
+}
+
+// WithBetaClient configures the v1beta Interactions client for *-preview verifier models.
+func (c *Chorus) WithBetaClient(beta *genai.Client) *Chorus {
+	c.betaClient = beta
+	return c
 }
 
 // Evaluate runs Round 1 fan-out and at most 1 Round-2 clarification round on splits,
@@ -187,7 +194,7 @@ func (c *Chorus) callNode(
 		SystemInstruction: genai.Ptr(sysPrompt),
 		Input:             genai.Ptr(interactions.NewInteractionsInput(prompt)),
 		GenerationConfig: &interactions.GenerationConfig{
-			ThinkingLevel:   thinkingLevelForModel(modelID).ToPointer(),
+			ThinkingLevel:   ThinkingLevelForModel(modelID).ToPointer(),
 			MaxOutputTokens: genai.Ptr(2048),
 		},
 		ResponseFormat: genai.Ptr(interactions.NewCreateModelInteractionResponseFormat(
@@ -198,8 +205,13 @@ func (c *Chorus) callNode(
 		)),
 	})
 
+	interClient := c.client
+	if strings.HasSuffix(strings.ToLower(modelID), "-preview") && c.betaClient != nil && c.betaClient.Interactions != nil {
+		interClient = c.betaClient
+	}
+
 	opRes, err := WithBackoff(ctx, c.backoff, func(callCtx context.Context) (*operations.CreateInteractionResponse, error) {
-		return c.client.Interactions.Create(callCtx, operations.CreateInteractionRequest{
+		return interClient.Interactions.Create(callCtx, operations.CreateInteractionRequest{
 			Body: body,
 		}, operations.WithRetries(noSDKRetry()))
 	})
@@ -224,7 +236,10 @@ func (c *Chorus) callNode(
 			nv.InputTokens = *opRes.Interaction.Usage.TotalInputTokens
 		}
 		if opRes.Interaction.Usage.TotalOutputTokens != nil {
-			nv.OutputTokens = *opRes.Interaction.Usage.TotalOutputTokens
+			nv.OutputTokens += *opRes.Interaction.Usage.TotalOutputTokens
+		}
+		if opRes.Interaction.Usage.TotalThoughtTokens != nil {
+			nv.OutputTokens += *opRes.Interaction.Usage.TotalThoughtTokens
 		}
 	}
 
@@ -269,9 +284,13 @@ func (c *Chorus) callNode(
 	return nv
 }
 
-func thinkingLevelForModel(modelID string) interactions.ThinkingLevel {
-	if modelID == ModelHelium {
+// ThinkingLevelForModel returns the validated thinking level for each supported Gemini model.
+// Never sends minimal to gemini-4-neon or gemini-3-flash-preview.
+func ThinkingLevelForModel(modelID string) interactions.ThinkingLevel {
+	switch modelID {
+	case ModelFlashLite31, ModelFlashLite35, ModelHelium:
 		return interactions.ThinkingLevelMinimal
+	default:
+		return interactions.ThinkingLevelLow
 	}
-	return interactions.ThinkingLevelLow
 }

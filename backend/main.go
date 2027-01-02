@@ -56,7 +56,7 @@ func main() {
 		v1Client = clients.V1
 		backoff := gemini.DefaultBackoffConfig()
 		fastPath = gemini.NewFastPathClassifier(clients.V1Beta, backoff)
-		chorus = gemini.NewChorus(clients.V1, backoff)
+		chorus = gemini.NewChorus(clients.V1, backoff).WithBetaClient(clients.V1Beta)
 	} else {
 		log.Printf("WARN: GEMINI_API_KEY not set; deterministic Go floor active, semantic stages fail closed")
 	}

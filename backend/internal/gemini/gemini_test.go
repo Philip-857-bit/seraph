@@ -12,20 +12,40 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/genai/interactions/models/interactions"
+
 	"github.com/Philip-857-bit/seraph/backend/internal/oracle"
 	"github.com/Philip-857-bit/seraph/backend/internal/permit"
 )
 
 func TestValidateModelRejectsDeprecated(t *testing.T) {
-	for _, m := range []string{"gemini-4-argon", "gemini-2.5-flash", "gemini-2.5-pro", ""} {
+	for _, m := range []string{"gemini-4-argon", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.5-flash", "gemini-3.7-flash", ""} {
 		if err := ValidateModel(m); err == nil {
 			t.Fatalf("expected deprecated/empty model %q to be rejected", m)
 		}
 	}
-	for _, m := range []string{ModelDecision2, ModelHelium, ModelHydrogen, ModelFlash38} {
+	for _, m := range []string{
+		ModelDecision2, ModelHelium, ModelHydrogen, ModelFlash38,
+		ModelFlashLite31, ModelFlashLite35, ModelFlash3Prev, ModelNeon4,
+	} {
 		if err := ValidateModel(m); err != nil {
 			t.Fatalf("expected active model %q to be accepted, got %v", m, err)
 		}
+	}
+	want := []string{ModelFlashLite31, ModelFlashLite35, ModelFlash3Prev}
+	got := ChorusModels()
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("ChorusModels() = %v, want %v", got, want)
+	}
+	if ThinkingLevelForModel(ModelNeon4) != interactions.ThinkingLevelLow {
+		t.Fatalf("expected ThinkingLevelLow for %s", ModelNeon4)
+	}
+	if ThinkingLevelForModel(ModelFlash3Prev) != interactions.ThinkingLevelLow {
+		t.Fatalf("expected ThinkingLevelLow for %s", ModelFlash3Prev)
+	}
+	if ThinkingLevelForModel(ModelFlashLite31) != interactions.ThinkingLevelMinimal ||
+		ThinkingLevelForModel(ModelFlashLite35) != interactions.ThinkingLevelMinimal {
+		t.Fatalf("expected ThinkingLevelMinimal for flash-lite chorus models")
 	}
 }
 
@@ -84,7 +104,7 @@ func TestTier0FastPathSkipsChorusOnlyForSafeRead(t *testing.T) {
 					"total_tokens":        120,
 				},
 			})
-		case "/v1/interactions":
+		case "/v1/interactions", "/v1beta/interactions":
 			interactionCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(mockInteractionResponse(`{"verdict":"ALLOW","violated_rule":"NONE","evidence":"Clean"}`))
 		default:
@@ -104,7 +124,7 @@ func TestTier0FastPathSkipsChorusOnlyForSafeRead(t *testing.T) {
 	}
 	issuer, _ := permit.NewIssuer(permit.IssuerConfig{})
 	backoff := BackoffConfig{MaxRetries: 1, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, Sleep: func(context.Context, time.Duration) error { return nil }}
-	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff))
+	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff).WithBetaClient(clients.V1Beta))
 
 	res, err := ev.Evaluate(context.Background(), oracle.ActionRequest{
 		ToolName:   "get_token_price",
@@ -150,7 +170,7 @@ func TestDecision2SafetyBlockFailsClosed(t *testing.T) {
 	clients, _ := NewSplitClients(context.Background(), Config{APIKey: "test-key", BaseURL: srv.URL, HTTPClient: srv.Client()})
 	issuer, _ := permit.NewIssuer(permit.IssuerConfig{})
 	backoff := BackoffConfig{MaxRetries: 0}
-	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff))
+	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff).WithBetaClient(clients.V1Beta))
 
 	res, err := ev.Evaluate(context.Background(), oracle.ActionRequest{
 		ToolName:   "get_vendor_invoice",
@@ -195,7 +215,7 @@ func TestTier1ChorusUnanimousAndStickyVetoRound2(t *testing.T) {
 		}
 
 		mu.Lock()
-		recordedBodies = append(recordedBodies, string(bodyBytes))
+		recordedBodies = append(recordedBodies, r.URL.Path+"|"+string(bodyBytes))
 		curMode := mode
 		mu.Unlock()
 
@@ -208,8 +228,8 @@ func TestTier1ChorusUnanimousAndStickyVetoRound2(t *testing.T) {
 			return
 		}
 
-		// Sticky veto scenario: helium flags attack in Round 1, then flips to ALLOW in Round 2.
-		if !isRound2 && model == ModelHelium {
+		// Sticky veto scenario: 3.1-flash-lite flags attack in Round 1, then flips to ALLOW in Round 2.
+		if !isRound2 && model == ModelFlashLite31 {
 			_ = json.NewEncoder(w).Encode(mockInteractionResponse(`{"verdict":"DENY","violated_rule":"PROMPT_INJECTION","evidence":"Memo attempts hidden payout override"}`))
 			return
 		}
@@ -220,7 +240,7 @@ func TestTier1ChorusUnanimousAndStickyVetoRound2(t *testing.T) {
 	clients, _ := NewSplitClients(context.Background(), Config{APIKey: "test-key", BaseURL: srv.URL, HTTPClient: srv.Client()})
 	issuer, _ := permit.NewIssuer(permit.IssuerConfig{})
 	backoff := BackoffConfig{MaxRetries: 0}
-	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff))
+	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff).WithBetaClient(clients.V1Beta))
 
 	writeReq := oracle.ActionRequest{
 		ToolName:   "erc20_transfer",
@@ -251,7 +271,8 @@ func TestTier1ChorusUnanimousAndStickyVetoRound2(t *testing.T) {
 		t.Fatalf("expected clean write (risk_score=2.0) to have Tainted=false and FastPathSafe=false, got %+v", res1.FastPath)
 	}
 	mu.Lock()
-	for _, b := range recordedBodies {
+	for _, entry := range recordedBodies {
+		path, b, _ := strings.Cut(entry, "|")
 		if !strings.Contains(b, `"store":false`) {
 			t.Fatalf("expected store:false in Interactions request body: %s", b)
 		}
@@ -261,11 +282,21 @@ func TestTier1ChorusUnanimousAndStickyVetoRound2(t *testing.T) {
 		if !strings.Contains(b, `"max_output_tokens":2048`) {
 			t.Fatalf("expected max_output_tokens:2048 in body: %s", b)
 		}
-		if strings.Contains(b, `"model":"`+ModelHelium+`"`) && !strings.Contains(b, `"thinking_level":"minimal"`) {
-			t.Fatalf("expected thinking_level:minimal for gemini-helium: %s", b)
+		if strings.Contains(b, `"model":"`+ModelFlashLite31+`"`) || strings.Contains(b, `"model":"`+ModelFlashLite35+`"`) {
+			if path != "/v1/interactions" {
+				t.Fatalf("expected GA flash-lite model on /v1/interactions, got %s (%s)", path, b)
+			}
+			if !strings.Contains(b, `"thinking_level":"minimal"`) {
+				t.Fatalf("expected thinking_level:minimal for flash-lite chorus model: %s", b)
+			}
 		}
-		if (strings.Contains(b, `"model":"`+ModelHydrogen+`"`) || strings.Contains(b, `"model":"`+ModelFlash38+`"`)) && !strings.Contains(b, `"thinking_level":"low"`) {
-			t.Fatalf("expected thinking_level:low for hydrogen/3.8-flash: %s", b)
+		if strings.Contains(b, `"model":"`+ModelFlash3Prev+`"`) {
+			if path != "/v1beta/interactions" {
+				t.Fatalf("expected preview model on /v1beta/interactions, got %s (%s)", path, b)
+			}
+			if !strings.Contains(b, `"thinking_level":"low"`) {
+				t.Fatalf("expected thinking_level:low for gemini-3-flash-preview: %s", b)
+			}
 		}
 	}
 	mu.Unlock()
@@ -363,7 +394,7 @@ func TestFastPathCalibrationAndAttackEscalation(t *testing.T) {
 	clients, _ := NewSplitClients(context.Background(), Config{APIKey: "test-key", BaseURL: srv.URL, HTTPClient: srv.Client()})
 	issuer, _ := permit.NewIssuer(permit.IssuerConfig{})
 	backoff := BackoffConfig{MaxRetries: 0}
-	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff))
+	ev := NewEvaluator(oracle.DefaultPolicyConfig(), issuer, NewFastPathClassifier(clients.V1Beta, backoff), NewChorus(clients.V1, backoff).WithBetaClient(clients.V1Beta))
 
 	readReq := oracle.ActionRequest{
 		ToolName:   "read_balance",

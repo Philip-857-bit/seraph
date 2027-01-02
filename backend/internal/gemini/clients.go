@@ -17,10 +17,14 @@ import (
 
 const (
 	// Active Gemini models locked by Seraph v2 specification.
-	ModelDecision2 = "gemini-decision-2"
-	ModelHelium    = "gemini-helium"
-	ModelHydrogen  = "gemini-4-hydrogen"
-	ModelFlash38   = "gemini-3.8-flash"
+	ModelDecision2   = "gemini-decision-2"
+	ModelHelium      = "gemini-helium"
+	ModelHydrogen    = "gemini-4-hydrogen"
+	ModelFlash38     = "gemini-3.8-flash"
+	ModelFlashLite31 = "gemini-3.1-flash-lite"
+	ModelFlashLite35 = "gemini-3.5-flash-lite"
+	ModelFlash3Prev  = "gemini-3-flash-preview"
+	ModelNeon4       = "gemini-4-neon"
 )
 
 // DeprecatedModels are explicitly banned by Seraph v2 API guardrails.
@@ -28,11 +32,13 @@ var DeprecatedModels = map[string]bool{
 	"gemini-4-argon":   true,
 	"gemini-2.5-flash": true,
 	"gemini-2.5-pro":   true,
+	"gemini-3.5-flash": true,
+	"gemini-3.7-flash": true,
 }
 
-// ChorusModels returns the locked 3-node verifier chorus model IDs.
+// ChorusModels returns the Ultra-Budget 3-node verifier chorus model IDs.
 func ChorusModels() []string {
-	return []string{ModelHelium, ModelHydrogen, ModelFlash38}
+	return []string{ModelFlashLite31, ModelFlashLite35, ModelFlash3Prev}
 }
 
 // ValidateModel rejects deprecated or empty model identifiers before any API call.

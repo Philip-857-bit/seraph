@@ -67,23 +67,64 @@ func (s *server) handleHumanDecision(w http.ResponseWriter, r *http.Request) {
 	rec.FinalVerdict = gemini.VerdictAllow
 	rec.Permit = p
 	rec.Reason = "Human-approved after ASK_HUMAN escalation"
-	_ = s.receipts.Put(r.Context(), rec)
 
 	var bRes *oracle.BroadcastResult
+	var payoutExec map[string]any
 	var bErrMsg string
-	if req.Broadcast && entry.HasDryRun && s.evm != nil && s.evm.SignerReady() {
+
+	if entry.ActionReq.ActionType == "http_payout" {
+		if cErr := s.issuer.VerifyAndConsume(p, entry.ActionHash, s.policy.PolicyVersion); cErr != nil {
+			rec.FinalVerdict = gemini.VerdictDeny
+			rec.Reason = "Human approval failed closed during permit consumption: " + cErr.Error()
+			_ = s.receipts.Put(r.Context(), rec)
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"status":  "blocked",
+				"error":   rec.Reason,
+				"receipt": rec,
+			})
+			return
+		}
+		rec.PermitConsumed = true
+		rec.ExecutionStatus = "settled"
+		benID, _ := entry.ActionReq.Arguments["beneficiary_id"].(string)
+		benName := s.policy.RecipientLabels[strings.ToLower(strings.TrimSpace(benID))]
+		if benName == "" {
+			benName, _ = entry.ActionReq.Arguments["beneficiary_name"].(string)
+		}
+		amtStr, _ := entry.ActionReq.Arguments["amount"].(string)
+		payoutExec = map[string]any{
+			"receipt_id":       rec.ReceiptID,
+			"permit_id":        p.PermitID,
+			"nonce":            p.Nonce,
+			"nonce_consumed":   true,
+			"amount_units":     amtStr,
+			"beneficiary_id":   benID,
+			"beneficiary_name": benName,
+		}
+	} else if req.Broadcast && entry.HasDryRun && s.evm != nil && s.evm.SignerReady() {
 		res, bErr := s.evm.SignAndBroadcast(r.Context(), entry.ActionReq, entry.DryRun, p, entry.ActionHash, s.issuer, s.policy)
 		if bErr != nil {
 			bErrMsg = bErr.Error()
+			rec.ExecutionStatus = "broadcast_error"
 		} else {
 			bRes = &res
+			rec.PermitConsumed = true
+			rec.ExecutionStatus = "broadcast_pending"
 		}
+	} else {
+		rec.PermitConsumed = false
+		rec.ExecutionStatus = "dry_run_only"
 	}
+
+	_ = s.receipts.Put(r.Context(), rec)
 
 	resp := map[string]any{
 		"status":  "approved",
 		"receipt": rec,
 		"permit":  p,
+	}
+	if payoutExec != nil {
+		resp["payout_executed"] = payoutExec
 	}
 	if bRes != nil {
 		resp["broadcast"] = bRes

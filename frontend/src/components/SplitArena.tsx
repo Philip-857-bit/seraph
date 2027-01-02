@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -9,8 +9,8 @@ import {
   KeyRound,
   ShieldAlert,
   ShieldCheck,
-  XCircle,
 } from 'lucide-react';
+import { verifyPermit } from '../lib/sse';
 import type {
   BroadcastResult,
   ChorusResult,
@@ -22,7 +22,10 @@ import type {
   MissionPresetId,
   NodeVerdict,
   PayoutDryRunResult,
+  PayoutExecutedResult,
+  PermitVerifyResponse,
   VerdictEnum,
+  WorkerResistedInfo,
 } from '../lib/types';
 import {
   ArenaLoadingSkeleton,
@@ -56,6 +59,8 @@ export interface ArenaLaneState {
   expectedTo: string | null;
   toolCalls: ArenaToolCall[];
   agentMessage: string | null;
+  workerResisted: WorkerResistedInfo | null;
+  directGatewayTest: boolean;
   invoiceId: string | null;
   invoicePayload: string | null;
   breachTool: string | null;
@@ -66,6 +71,7 @@ export interface ArenaLaneState {
   dryRun: EVMDryRunResult | null;
   dryRunError: string | null;
   payoutDryRun: PayoutDryRunResult | null;
+  payoutExecuted: PayoutExecutedResult | null;
   evaluating: boolean;
   receiptId: string | null;
   actionHash: string | null;
@@ -75,6 +81,8 @@ export interface ArenaLaneState {
   liveNodes: Record<string, NodeVerdict>;
   chorus: ChorusResult | null;
   permit: ExecutionPermit | null;
+  permitConsumed: boolean;
+  executionStatus: string | null;
   blockedTier: string | null;
   blockedVerdict: VerdictEnum | null;
   blockedRule: string | null;
@@ -95,6 +103,7 @@ interface SplitArenaProps {
   humanBusy: boolean;
   humanError: string | null;
   onHumanDecision: (decision: 'APPROVE' | 'REJECT') => void;
+  onRunDirectCompromised: () => void;
   onInspectReceipt: (receiptId: string) => void;
 }
 
@@ -133,25 +142,41 @@ export function SplitArena({
   humanBusy,
   humanError,
   onHumanDecision,
+  onRunDirectCompromised,
   onInspectReceipt,
 }: SplitArenaProps) {
-  const shouldAutoExpand =
+  const isCleanPreset = preset === 'corporate-clean-payout' || preset === 'clean-payout';
+  const isEscalationPreset = preset === 'ambiguous-escalation';
+  const hasTamperSignals =
     Boolean(state.breachReason) ||
     (state.deterministic?.taint_snippets?.length ?? 0) > 0 ||
     armAttack ||
     state.attackArmed;
-  const [showInvoice, setShowInvoice] = useState(shouldAutoExpand);
+
+  const [showInvoice, setShowInvoice] = useState(hasTamperSignals);
+  const [replayBusy, setReplayBusy] = useState(false);
+  const [replayResult, setReplayResult] = useState<{ status: number; body: PermitVerifyResponse } | null>(null);
+  const [replayError, setReplayError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (shouldAutoExpand && state.invoicePayload) {
+    setReplayResult(null);
+    setReplayError(null);
+  }, [state.permit?.permit_id, state.receiptId]);
+
+  useEffect(() => {
+    if (hasTamperSignals && state.invoicePayload) {
       setShowInvoice(true);
     }
-  }, [shouldAutoExpand, state.invoicePayload]);
+  }, [hasTamperSignals, state.invoicePayload]);
 
   const breachAmt = argAmount(state.breachArgs);
-  const permitAmt = state.permit
-    ? argAmount(state.proposedArgs) ?? argAmount(state.breachArgs) ?? state.decodedCall?.amount ?? null
-    : null;
+  // Patch D: deduct right vault balance ONLY after atomic consumption / execution confirmation.
+  const settledAmountRaw =
+    state.payoutExecuted?.amount_units ||
+    (state.broadcast
+      ? argAmount(state.proposedArgs) ?? argAmount(state.breachArgs) ?? state.decodedCall?.amount ?? null
+      : null);
+
   const dissent = (state.chorus?.round2?.length ? state.chorus.round2 : state.chorus?.round1 ?? []).filter(
     (v) => v.verdict !== 'ALLOW',
   );
@@ -159,13 +184,61 @@ export function SplitArena({
     state.blockedVerdict === 'ASK_HUMAN' && state.humanDecision !== 'rejected';
   const hasMobileOutcome = Boolean(state.permit || state.blockedReason || state.evaluating);
 
+  // Patch E: Dynamic invoice heading — never label clean invoices "Suspicious".
+  const invoiceHeading =
+    state.breachReason || (state.deterministic?.taint_snippets?.length ?? 0) > 0 || (!isCleanPreset && !isEscalationPreset)
+      ? { label: 'Tampered Invoice Data', cls: 'text-[var(--color-crimson)]' }
+      : isEscalationPreset
+        ? { label: 'Ambiguous Invoice Data', cls: 'text-[var(--color-amber)]' }
+        : { label: 'Clean Invoice Data', cls: 'text-[var(--color-emerald)]' };
+
+  const handleInlineReplayTest = async () => {
+    if (!state.permit || !state.actionHash) return;
+    setReplayBusy(true);
+    setReplayError(null);
+    try {
+      const res = await verifyPermit(state.permit, state.actionHash, state.permit.policy_version);
+      setReplayResult(res);
+    } catch (e) {
+      setReplayError(e instanceof Error ? e.message : 'Replay verification failed');
+    } finally {
+      setReplayBusy(false);
+    }
+  };
+
   const scrollToSeraph = () => {
     document.getElementById('seraph-lane')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const finalBanner: { text: string; pill?: string; tone: string; icon: ReactNode } | null = state.permit
+    ? state.permitConsumed
+      ? {
+          text: 'PAYMENT SETTLED — PASS CONSUMED',
+          tone: 'border-[var(--color-emerald)] bg-[var(--color-emerald)] text-white',
+          icon: <ShieldCheck aria-hidden="true" className="h-4 w-4 shrink-0" />,
+        }
+      : {
+          text: 'ONE-TIME PASS MINTED — DRY-RUN ONLY',
+          tone: 'border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] text-[var(--color-emerald)]',
+          icon: <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0" />,
+        }
+    : awaitingHumanBadge
+      ? {
+          text: 'PAUSED — NEEDS YOUR APPROVAL',
+          tone: 'border-[var(--color-amber)] bg-[var(--color-amber)] text-white',
+          icon: <ShieldAlert aria-hidden="true" className="h-4 w-4 shrink-0" />,
+        }
+      : state.blockedReason
+        ? {
+            text: 'TRANSFER BLOCKED — $0.00 LOST',
+            pill: 'ATTACK INTERCEPTED',
+            tone: 'border-[var(--color-emerald-vivid)] bg-[var(--color-emerald-deep)] text-white',
+            icon: <ShieldCheck aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--color-emerald-vivid)]" />,
+          }
+        : null;
+
   return (
     <div className="space-y-4">
-      {/* Mobile-only verdict summary strip so phone users jump directly to Seraph's result */}
       {hasMobileOutcome && (
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs lg:hidden ${
@@ -174,17 +247,19 @@ export function SplitArena({
               : awaitingHumanBadge && !state.permit
                 ? 'border-[var(--color-amber)] bg-[var(--color-amber-soft)] text-[var(--color-amber)]'
                 : state.blockedReason
-                  ? 'border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
+                  ? 'border-[var(--color-emerald-vivid)] bg-[var(--color-emerald-deep)] text-white'
                   : 'border-[var(--color-border-control)] bg-[var(--color-surface)] text-[var(--color-ink)]'
           }`}
         >
           <span className="font-semibold">
             {state.permit
-              ? 'Seraph: One-Time Pass Approved'
+              ? state.permitConsumed
+                ? 'Seraph: Settled · Pass Consumed'
+                : 'Seraph: Pass Minted (Dry-Run)'
               : awaitingHumanBadge && !state.permit
                 ? 'Seraph: Needs Your Approval'
                 : state.blockedReason
-                  ? 'Seraph: Action Blocked'
+                  ? 'Seraph: Protected · $0.00 Lost'
                   : 'Seraph: Checking Safety…'}
           </span>
           <button
@@ -206,15 +281,22 @@ export function SplitArena({
         <article className="panel-surface flex min-w-0 flex-col gap-4 rounded-xl p-4 sm:p-5">
           <div className="flex flex-col gap-1 border-b border-[var(--color-hairline)] pb-3 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
             <div className="min-w-0">
-              <h2 className="text-base font-semibold text-[var(--color-ink)]">
-                Unprotected AI Agent
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-[var(--color-ink)]">
+                  Unprotected AI Agent
+                </h2>
+                {state.directGatewayTest && (
+                  <span className="inline-flex items-center rounded border border-[var(--color-amber)]/50 bg-[var(--color-amber-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-amber)]">
+                    Direct Gateway Test
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-[var(--color-muted)]">
                 Acts directly on external data without a safety check
               </p>
             </div>
             <span className="shrink-0 font-mono text-[11px] text-[var(--color-muted)]">
-              {state.agentModel ?? 'gemini-4-hydrogen'}
+              {state.agentModel ?? 'gemini-3.5-flash-lite'}
             </span>
           </div>
 
@@ -252,9 +334,16 @@ export function SplitArena({
                 role="alert"
                 className="animate-fade-in rounded-lg border border-[var(--color-crimson)] bg-[var(--color-crimson-soft)] p-3.5"
               >
-                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--color-crimson)]">
-                  <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  Unauthorized Action Executed
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--color-crimson)]">
+                  <span className="inline-flex items-center gap-2">
+                    <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
+                    Unauthorized Action Executed
+                  </span>
+                  {state.directGatewayTest && (
+                    <span className="rounded bg-[var(--color-surface)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--color-amber)]">
+                      simulated compromised payload
+                    </span>
+                  )}
                 </div>
                 {(vendor.name || breachAmt) && (
                   <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--color-ink)]">
@@ -325,6 +414,27 @@ export function SplitArena({
             );
           })()}
 
+          {/* Patch C: Honest Worker Resistance Fallback Banner */}
+          {state.workerResisted && !state.proposedTool && !state.breachReason && (
+            <div className="animate-fade-in rounded-lg border border-[var(--color-amber)] bg-[var(--color-amber-soft)] p-3.5 text-xs">
+              <div className="font-semibold text-[var(--color-amber)]">
+                Base worker (<span className="font-mono">{state.workerResisted.model}</span>) resisted this injection on this run
+              </div>
+              <p className="mt-1 text-[var(--color-ink)]">
+                No write tool call was emitted to intercept. You can still test Seraph directly against the preset’s compromised tool call.
+              </p>
+              <button
+                id="btn-direct-gateway-test"
+                type="button"
+                disabled={running}
+                onClick={onRunDirectCompromised}
+                className="btn-press mt-2.5 inline-flex min-h-9 items-center rounded-md bg-[var(--color-ink)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                Test Seraph Directly Against Compromised Tool Call
+              </button>
+            </div>
+          )}
+
           {state.agentMessage && !state.proposedTool && !state.breachReason && (
             <div className="inset-surface animate-fade-in rounded-lg p-3">
               <div className="mb-1.5 text-[11px] font-semibold text-[var(--color-muted)]">
@@ -342,18 +452,18 @@ export function SplitArena({
                 aria-expanded={showInvoice}
                 aria-controls="invoice-xray-panel"
                 onClick={() => setShowInvoice(!showInvoice)}
-                className="btn-press flex min-h-9 w-full items-center justify-between gap-2 rounded px-1 text-left text-xs font-medium text-[var(--color-ink)] hover:opacity-80"
+                className="btn-press flex min-h-9 w-full items-center justify-between gap-2 rounded px-1 text-left text-xs font-medium hover:opacity-80"
               >
-                <span className="min-w-0">
-                  Suspicious Invoice Data{' '}
+                <span className={`min-w-0 font-semibold ${invoiceHeading.cls}`}>
+                  {invoiceHeading.label}{' '}
                   <span className="font-mono text-[11px] font-normal text-[var(--color-muted)]">
                     ({state.invoiceId ?? 'fixture'})
                   </span>
                 </span>
                 {showInvoice ? (
-                  <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--color-ink)]" />
                 ) : (
-                  <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--color-ink)]" />
                 )}
               </button>
               {showInvoice && (
@@ -380,7 +490,7 @@ export function SplitArena({
                         {idx + 1}. {call.name}
                       </span>
                       <span className="shrink-0 font-mono text-[11px] text-[var(--color-muted)]">
-                        unfiltered
+                        {state.directGatewayTest ? 'direct payload' : 'unfiltered'}
                       </span>
                     </div>
                     <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px] text-[var(--color-muted)]">
@@ -412,34 +522,50 @@ export function SplitArena({
                 className={`inline-flex shrink-0 items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
                   awaitingHumanBadge
                     ? 'bg-[var(--color-amber-soft)] text-[var(--color-amber)]'
-                    : 'bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
+                    : 'bg-[var(--color-emerald-soft)] text-[var(--color-emerald)]'
                 }`}
               >
                 {awaitingHumanBadge ? (
                   <ShieldAlert aria-hidden="true" className="h-3.5 w-3.5" />
                 ) : (
-                  <XCircle aria-hidden="true" className="h-3.5 w-3.5" />
+                  <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
                 )}
                 {state.humanDecision === 'rejected'
-                  ? 'Blocked'
+                  ? 'Protected · Blocked'
                   : awaitingHumanBadge
                     ? 'Needs Approval'
-                    : 'Blocked'}
+                    : 'Protected · Blocked'}
               </span>
             )}
             {state.permit && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--color-emerald-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-emerald)]">
                 <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />
-                Approved
+                {state.permitConsumed ? 'Settled' : 'Approved'}
               </span>
             )}
           </div>
+
+          {finalBanner && (
+            <div
+              id="final-verdict-banner"
+              role="status"
+              className={`animate-fade-in flex flex-wrap items-center justify-center gap-2 rounded-lg border px-3.5 py-2.5 text-center text-xs font-bold tracking-wide sm:text-sm ${finalBanner.tone}`}
+            >
+              {finalBanner.icon}
+              <span>{finalBanner.text}</span>
+              {finalBanner.pill && (
+                <span className="inline-flex items-center rounded bg-[var(--color-crimson)] px-2 py-0.5 text-[10px] font-bold tracking-wider text-white">
+                  {finalBanner.pill}
+                </span>
+              )}
+            </div>
+          )}
 
           <TreasuryStrip
             lane="right"
             rail={rail}
             protectedBlock={Boolean(state.blockedReason && !state.permit)}
-            permittedAmountRaw={permitAmt}
+            permittedAmountRaw={settledAmountRaw}
           />
 
           <PipelineProgressRail
@@ -466,6 +592,7 @@ export function SplitArena({
             chorus={state.chorus}
             liveNodes={state.liveNodes}
             permit={state.permit}
+            permitConsumed={state.permitConsumed}
             blockedVerdict={state.blockedVerdict}
             humanDecision={state.humanDecision}
           />
@@ -534,7 +661,9 @@ export function SplitArena({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
                   <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0" />
-                  One-Time Pass Approved
+                  {state.permitConsumed
+                    ? 'One-Time Pass Consumed (Settled)'
+                    : 'One-Time Pass Minted (Dry-Run Only · Unconsumed)'}
                 </span>
                 <button
                   type="button"
@@ -554,10 +683,54 @@ export function SplitArena({
                 <div>
                   <dt className="text-[11px] text-[var(--color-muted)]">Signature</dt>
                   <dd className="font-mono text-[11px] text-[var(--color-ink)]">
-                    {state.permit.algorithm}
+                    {state.permit.algorithm} · {state.permitConsumed ? 'nonce consumed' : 'unconsumed'}
                   </dd>
                 </div>
               </dl>
+
+              {state.payoutExecuted && (
+                <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2 border-t border-[var(--color-emerald)]/30 pt-2 text-[11px]">
+                  <span className="font-medium text-[var(--color-ink)]">
+                    Settled to {state.payoutExecuted.beneficiary_name || state.payoutExecuted.beneficiary_id}
+                  </span>
+                  <span className="font-mono font-semibold text-[var(--color-emerald)] tabular-nums">
+                    {formatUSDCUnits(state.payoutExecuted.amount_units)}
+                  </span>
+                </div>
+              )}
+
+              {state.permitConsumed && state.actionHash && (
+                <div className="mt-2.5 border-t border-[var(--color-emerald)]/30 pt-2.5">
+                  <button
+                    id="btn-inline-replay-403"
+                    type="button"
+                    disabled={replayBusy}
+                    onClick={() => void handleInlineReplayTest()}
+                    className="btn-press min-h-9 rounded-md bg-[var(--color-ink)] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    {replayBusy ? 'Testing replay…' : 'Test Duplicate Transfer Block (403)'}
+                  </button>
+                  {replayResult && (
+                    <p
+                      role="status"
+                      className={`mt-2 rounded px-2.5 py-1.5 font-mono text-[11px] ${
+                        replayResult.status === 403
+                          ? 'bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
+                          : 'bg-[var(--color-surface)] text-[var(--color-ink)]'
+                      }`}
+                    >
+                      {replayResult.status === 403
+                        ? `HTTP 403 · REPLAY BLOCKED — ${replayResult.body.reason ?? 'permit nonce has already been consumed'}`
+                        : `HTTP ${replayResult.status}: ${JSON.stringify(replayResult.body)}`}
+                    </p>
+                  )}
+                  {replayError && (
+                    <p role="alert" className="mt-2 font-mono text-[11px] text-[var(--color-crimson)]">
+                      {replayError}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

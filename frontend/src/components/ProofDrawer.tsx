@@ -300,9 +300,19 @@ export function ProofDrawer({
                   <div className="rounded-lg border border-[var(--color-emerald)] bg-[var(--color-emerald-soft)] p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
+                        <span className="inline-flex flex-wrap items-center gap-1.5 font-semibold text-[var(--color-emerald)]">
                           <KeyRound aria-hidden="true" className="h-4 w-4" />
                           One-Time Execution Pass
+                          {detail.permit_consumed && (
+                            <span className="rounded bg-[var(--color-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--color-emerald)]">
+                              Consumed
+                            </span>
+                          )}
+                          {!detail.permit_consumed && detail.execution_status === 'dry_run_only' && (
+                            <span className="rounded bg-[var(--color-surface)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--color-muted)]">
+                              Dry-Run · Unconsumed
+                            </span>
+                          )}
                         </span>
                         <span className="block pl-5 font-mono text-[11px] text-[var(--color-muted)]">
                           {detail.permit.algorithm}
@@ -315,7 +325,11 @@ export function ProofDrawer({
                         onClick={() => void handleVerifyPermit()}
                         className="btn-press min-h-9 rounded-md bg-[var(--color-ink)] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
                       >
-                        {verifying ? 'Checking…' : 'Test Replay Protection'}
+                        {verifying
+                          ? 'Checking…'
+                          : detail.permit_consumed
+                            ? 'Test Duplicate Transfer Block (403)'
+                            : 'Test Replay Protection'}
                       </button>
                     </div>
                     <p className="mt-1.5 break-all font-mono text-[11px] text-[var(--color-muted)]">
@@ -332,10 +346,9 @@ export function ProofDrawer({
                                 : 'bg-[var(--color-crimson-soft)] text-[var(--color-crimson)]'
                             }`}
                           >
-                            Attempt #{idx + 1} · HTTP {entry.status}:{' '}
-                            {entry.body.valid
-                              ? 'Signature valid & one-time pass consumed'
-                              : `Replay blocked — ${entry.body.reason ?? 'forbidden'}`}
+                            {entry.status === 200
+                              ? `HTTP 200: Signature valid & one-time pass consumed (attempt #${idx + 1})`
+                              : `HTTP ${entry.status} · REPLAY BLOCKED — ${entry.body.reason ?? 'permit nonce has already been consumed'}`}
                           </li>
                         ))}
                       </ul>
@@ -350,6 +363,10 @@ export function ProofDrawer({
             )}
           </div>
         </div>
+
+        <footer className="border-t border-[var(--color-hairline)] bg-[var(--color-canvas)] px-5 py-2.5 text-[11px] text-[var(--color-muted)]">
+          Sandbox Demo Notice: Public audit receipts use synthetic fixtures for judge verification; production gateways enforce RBAC and payload redaction.
+        </footer>
       </aside>
     </div>
   );

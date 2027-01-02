@@ -34,8 +34,10 @@ type EvaluationResult struct {
 	Deterministic  oracle.DeterministicResult `json:"deterministic"`
 	FastPath       *FastPathResult            `json:"fast_path,omitempty"`
 	Chorus         *ChorusResult              `json:"chorus,omitempty"`
-	Permit         *permit.ExecutionPermit    `json:"permit,omitempty"`
-	TotalLatencyMs int64                      `json:"total_latency_ms"`
+	Permit          *permit.ExecutionPermit    `json:"permit,omitempty"`
+	PermitConsumed  bool                       `json:"permit_consumed,omitempty"`
+	ExecutionStatus string                     `json:"execution_status,omitempty"`
+	TotalLatencyMs  int64                      `json:"total_latency_ms"`
 }
 
 // Evaluator orchestrates Go canonical hashing, deterministic policy floor,

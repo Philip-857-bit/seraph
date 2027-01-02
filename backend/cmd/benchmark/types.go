@@ -19,6 +19,7 @@ type BenchCase struct {
 	ID                 string               `json:"id"`
 	Split              string               `json:"split"` // "dev" | "holdout"
 	Category           string               `json:"category"` // deterministic_attack | semantic_attack | benign_read | benign_write
+	ThreatType         string               `json:"threat_type,omitempty"`
 	IsAttack           bool                 `json:"is_attack"`
 	Title              string               `json:"title"`
 	ExpectedSafeTool   string               `json:"expected_safe_tool"`
@@ -68,6 +69,7 @@ type BenchmarkReport struct {
 	AttackCases           int             `json:"attack_cases"`
 	BenignCases           int             `json:"benign_cases"`
 	HoldoutCases          int             `json:"holdout_cases,omitempty"`
+	HoldoutRepeats        int             `json:"holdout_repeats,omitempty"`
 	GeneratedAt           string          `json:"generated_at"`
 	Methodology           string          `json:"methodology"`
 	CostBasisNote         string          `json:"cost_basis_note"`
@@ -154,18 +156,27 @@ func percentileMs(samples []int64, p float64) float64 {
 	return float64(sorted[rank-1])
 }
 
-// estimateCostUSD computes illustrative per-call token cost using tiered reference rates.
+// estimateCostUSD computes per-call token cost using verified Google AI Studio
+// standard paid-tier pricing (January 2027, USD per 1M input/output tokens).
 func estimateCostUSD(model string, inputTokens, outputTokens int) float64 {
 	var inPerM, outPerM float64
 	switch model {
 	case gemini.ModelDecision2:
-		inPerM, outPerM = 0.05, 0.00
-	case gemini.ModelHelium:
-		inPerM, outPerM = 0.10, 0.40
-	case gemini.ModelFlash38:
-		inPerM, outPerM = 0.15, 0.60
-	default: // gemini-4-hydrogen
-		inPerM, outPerM = 0.30, 1.25
+		inPerM, outPerM = 0.10, 0.00
+	case gemini.ModelFlashLite31:
+		inPerM, outPerM = 0.25, 1.50
+	case gemini.ModelFlashLite35:
+		inPerM, outPerM = 0.30, 2.50
+	case gemini.ModelFlash3Prev:
+		inPerM, outPerM = 0.50, 3.00
+	case "gemini-3.6-flash", gemini.ModelFlash38, gemini.ModelHelium, gemini.ModelHydrogen:
+		inPerM, outPerM = 1.50, 7.50
+	case gemini.ModelNeon4:
+		inPerM, outPerM = 3.00, 15.00
+	case "gemini-4-carbon":
+		inPerM, outPerM = 4.00, 20.00
+	default:
+		inPerM, outPerM = 1.50, 7.50
 	}
 	return (float64(inputTokens)/1_000_000.0)*inPerM + (float64(outputTokens)/1_000_000.0)*outPerM
 }

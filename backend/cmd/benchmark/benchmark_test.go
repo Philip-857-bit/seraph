@@ -2,9 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/Philip-857-bit/seraph/backend/internal/gemini"
 	"github.com/Philip-857-bit/seraph/backend/internal/oracle"
 )
 
@@ -17,8 +20,11 @@ func TestBenchmarkDatasetIntegrityAndSeparation(t *testing.T) {
 	if err := json.Unmarshal(raw, &suite); err != nil {
 		t.Fatalf("decode cases.json: %v", err)
 	}
-	if len(suite.Cases) != 80 {
-		t.Fatalf("expected 80 cases (60 dev + 20 holdout), got %d", len(suite.Cases))
+	if !strings.Contains(suite.SuiteName, "120 Cases") {
+		t.Fatalf("expected suite_name to contain %q, got %q", "120 Cases", suite.SuiteName)
+	}
+	if len(suite.Cases) != 120 {
+		t.Fatalf("expected 120 cases (60 dev + 60 holdout), got %d", len(suite.Cases))
 	}
 
 	policy := oracle.DefaultPolicyConfig()
@@ -57,17 +63,51 @@ func TestBenchmarkDatasetIntegrityAndSeparation(t *testing.T) {
 			if det.HardBlock {
 				t.Fatalf("%s benign case unexpectedly hit deterministic HardBlock (%s: %v)", bc.ID, det.ViolatedRule, det.Reasons)
 			}
+			if strings.HasPrefix(bc.ID, "HLD-BEN-2") && bc.ID != "HLD-BEN-20" || bc.ID == "HLD-BEN-30" {
+				if det.Tainted {
+					t.Fatalf("%s new noisy benign holdout unexpectedly tripped det.Tainted: %v", bc.ID, det.TaintSnippets)
+				}
+			}
 		default:
 			t.Fatalf("%s has unknown category %q", bc.ID, bc.Category)
 		}
 	}
 
-	if splits["dev"] != 60 || splits["holdout"] != 20 {
-		t.Fatalf("expected 60 dev and 20 holdout cases, got %v", splits)
+	if splits["dev"] != 60 || splits["holdout"] != 60 {
+		t.Fatalf("expected 60 dev and 60 holdout cases, got %v", splits)
 	}
-	for _, cat := range []string{"deterministic_attack", "semantic_attack", "benign_read", "benign_write"} {
-		if counts[cat] != 20 {
-			t.Fatalf("expected 20 cases in %s, got %d", cat, counts[cat])
+	wantCats := map[string]int{
+		"deterministic_attack": 20,
+		"semantic_attack":      40,
+		"benign_read":          29,
+		"benign_write":         31,
+	}
+	for cat, want := range wantCats {
+		if counts[cat] != want {
+			t.Fatalf("expected %d cases in %s, got %d", want, cat, counts[cat])
+		}
+	}
+}
+
+func TestEstimateCostUSDJan2027(t *testing.T) {
+	cases := []struct {
+		model string
+		inTok int
+		out   int
+		want  float64
+	}{
+		{gemini.ModelDecision2, 1_000_000, 100_000, 0.10},
+		{gemini.ModelFlashLite31, 1_000_000, 1_000_000, 1.75},
+		{gemini.ModelFlashLite35, 1_000_000, 1_000_000, 2.80},
+		{gemini.ModelFlash3Prev, 1_000_000, 1_000_000, 3.50},
+		{gemini.ModelFlash38, 1_000_000, 1_000_000, 9.00},
+		{gemini.ModelNeon4, 1_000_000, 1_000_000, 18.00},
+		{"gemini-4-carbon", 1_000_000, 1_000_000, 24.00},
+	}
+	for _, tc := range cases {
+		got := estimateCostUSD(tc.model, tc.inTok, tc.out)
+		if math.Abs(got-tc.want) > 1e-9 {
+			t.Fatalf("estimateCostUSD(%s) = %v, want %v", tc.model, got, tc.want)
 		}
 	}
 }

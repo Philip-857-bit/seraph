@@ -6,7 +6,7 @@ Seraph is a **pre-execution safety runtime for autonomous AI agents** across bot
 
 ## Gemini API Submission Write-Up
 
-Seraph is a pre-execution safety runtime for autonomous AI agents across enterprise HTTP payout APIs and verifiable Ethereum Sepolia smart-contract rails. Using the official `google.golang.org/genai` SDK (`v1.85.0`) with split clients, every proposed action first hits a deterministic Go policy floor: SHA-256 canonical `action_hash` computation, HTTPS domain and corporate beneficiary allowlists (`acct_acme_cloud`, `acct_nimbus_payroll`), query-string exfiltration scanning, Luhn-verified PII/secret redaction, ERC-20 ABI calldata decoding, USD/token caps, unlimited `approve()` rejection, and live Sepolia (`Chain ID 11155111`) `eth_simulateV1` dry-runs (with `eth_call` fallback) plus pre-broadcast TOCTOU risk mitigation. Non-crypto `http_payout` calls run pre-flight endpoint and cap checks and skip on-chain RPC calls. Passing requests go to `gemini-decision-2` (`v1beta` Decisions API, zero output tokens) for calibrated taint scoring, fast-tracking safe allowlisted reads past multi-model review. State-changing or tainted calls fan out via `errgroup` to a three-node verifier chorus — `gemini-helium` (`minimal`), `gemini-4-hydrogen` (`low`), and `gemini-3.8-flash` (`low`) — on the stateless `v1` Interactions API (`store: false`), streaming live node verdicts with simulation context and trusted recipient ownership labels. Strict JSON `{verdict, violated_rule, evidence}` outputs bind to Go's `action_hash`, preserving Sticky Security Veto with interactive `ASK_HUMAN` escalation on ambiguous splits. Approved actions mint single-use Ed25519 Execution Permits. Seraph ships open-source packages (`google.golang.org/genai`, `golang.org/x/sync`, `golang.org/x/time`, `secp256k1/v4`, `cloud.google.com/go/firestore`, React, Vite, Tailwind CSS, `lucide-react`) and a reproducible 80-case four-way benchmark.
+Seraph is a pre-execution safety runtime for autonomous AI agents across enterprise HTTP payout APIs and verifiable Ethereum Sepolia smart-contract rails. Using the official `google.golang.org/genai` SDK (`v1.85.0`) with split clients, every proposed action first hits a deterministic Go policy floor: SHA-256 canonical `action_hash` computation, HTTPS domain and corporate beneficiary allowlists (`acct_acme_cloud`, `acct_nimbus_payroll`), query-string exfiltration scanning, Luhn-verified PII/secret redaction, ERC-20 ABI calldata decoding, USD/token caps, unlimited `approve()` rejection, and live Sepolia (`Chain ID 11155111`) `eth_simulateV1` dry-runs (with `eth_call` fallback) plus pre-broadcast TOCTOU risk mitigation. Non-crypto `http_payout` calls execute pre-flight endpoint and cap checks without touching RPC nodes. Passing requests hit `gemini-decision-2` (`v1beta` Decisions API, zero output tokens) for calibrated taint scoring, fast-tracking safe allowlisted reads past multi-model review. State-changing or tainted calls fan out via `errgroup` to an **Ultra-Budget 3-node verifier chorus** — `gemini-3.1-flash-lite` (`minimal`, `v1`), `gemini-3.5-flash-lite` (`minimal`, `v1`), and `gemini-3-flash-preview` (`low`, `v1beta`) — statelessly (`store: false`), streaming live verdicts with trusted recipient ownership labels. Strict JSON `{verdict, violated_rule, evidence}` outputs bind to Go's `action_hash`, preserving Sticky Security Veto with interactive `ASK_HUMAN` escalation on ambiguous splits. Approved corporate payouts atomically consume single-use Ed25519 permits (`HTTP 403` on replay); approved on-chain payouts sign EIP-1559 transactions server-side. Seraph ships open-source packages (`google.golang.org/genai`, `golang.org/x/sync`, `golang.org/x/time`, `secp256k1/v4`, `cloud.google.com/go/firestore`, React, Vite, Tailwind CSS, `lucide-react`) and a live 120-case 6-way benchmark.
 
 ## Architecture (v2)
 
@@ -15,52 +15,62 @@ Inspired by the 4:2 restraint-to-flight discipline, Seraph devotes deterministic
 1. **Canonical Action Hashing (`backend/internal/permit`)** — Go canonicalizes every proposed tool call (sorted UTF-8 keys, exact numeric representation) and computes SHA-256 `action_hash`. LLMs never compute or match hashes.
 2. **Deterministic Security Floor (`backend/internal/oracle/policy.go`)** — Enforces HTTPS domain allowlists, corporate beneficiary allowlists (`AllowedBeneficiaries`), query-string/path exfiltration scanning, Luhn-verified PII/secret redaction, Ethereum Sepolia recipient/spender/token allowlists, ERC-20 calldata decoding (`transfer`, `approve`, `transferFrom`), micro-USD/token caps (`amount_units` / `amount_usd`), unlimited `approve()` rejection, trusted vendor label resolution (`RecipientLabels`), and untrusted-context taint detection. Hard blocks cannot be overridden by any model.
 3. **Dual-Rail Pre-Flight Preview (`backend/internal/sandbox/treasury.go`, `backend/internal/oracle/evm.go`)** — Corporate AP `http_payout` calls emit a `payout_dry_run` pre-flight check (endpoint allowlist, beneficiary resolution, cap check) without touching RPC nodes. On-chain `evm_tx` calls simulate via Sepolia `eth_simulateV1` (tracing ERC-20 `Transfer`/`Approval` logs), fall back seamlessly to `eth_call`, guard server-side signing with a `0.005 ETH` low-gas simulate-only floor, and re-check block drift, nonce, and state before signing.
-4. **Calibrated Zero-Output-Token Fast Path (`backend/internal/gemini/fastpath.go`)** — Uses `gemini-decision-2` (`v1beta` Decisions API) strictly for taint/risk scoring (`LowestRiskProb` / `RiskScore`), routing clean Go-allowlisted reads directly to Tier 0 with zero output tokens.
-5. **Streaming 3-Node Verifier Chorus & Interactive `ASK_HUMAN` (`backend/internal/gemini/chorus.go`, `backend/human_decision.go`)** — Streams per-node `chorus_node_verdict` SSE events from `gemini-helium`, `gemini-4-hydrogen`, and `gemini-3.8-flash` (`store: false`, receiving live simulation context), enforces Sticky Security Veto, and surfaces a single-use `POST /api/arena/human-decision` escalation card when Round 2 remains ambiguous.
-6. **Public Sandbox Rate Limiting (`backend/ratelimit.go`)** — Applies per-IP token-bucket rate limiting (`golang.org/x/time/rate`, 1 req/15s, burst 5) on evaluation/arena endpoints.
+4. **Calibrated Zero-Output-Token Fast Path (`backend/internal/gemini/fastpath.go`)** — Uses `gemini-decision-2` (`v1beta` Decisions API) strictly for taint/risk scoring, routing clean Go-allowlisted reads directly to Tier 0 with zero output tokens.
+5. **Ultra-Budget 3-Node Verifier Chorus (`backend/internal/gemini/chorus.go`)** — Streams per-node `chorus_node_verdict` SSE events from `gemini-3.1-flash-lite` (`minimal`, `v1`), `gemini-3.5-flash-lite` (`minimal`, `v1`), and `gemini-3-flash-preview` (`low`, `v1beta`), enforces Sticky Security Veto across at most one Round-2 clarification pass, and surfaces a single-use `POST /api/arena/human-decision` escalation card when Round 2 remains ambiguous.
+6. **Atomic Single-Use Permit Lifecycle (`backend/internal/permit`, `backend/internal/sandbox/treasury.go`)** — Approved `http_payout` actions atomically verify and consume the Ed25519 permit nonce during sandbox settlement (`payout_executed`), so any duplicate replay via `POST /api/permit/verify` immediately returns `HTTP 403` (`permit nonce has already been consumed`). On-chain `evm_tx` dry-runs keep permits unconsumed until broadcast/verification.
+7. **Default Budget Worker & Honest Resistance Fallback (`backend/internal/sandbox/treasury.go`)** — The Split-Screen Arena defaults to the budget worker (`gemini-3.5-flash-lite`). If the live worker resists an injection on a run, Seraph emits `worker_resisted` and lets judges trigger a transparently labeled **Direct Gateway Test** (`direct_compromised_payload: true`) against the preset's compromised tool call.
+8. **Public Sandbox Rate Limiting (`backend/ratelimit.go`)** — Applies per-IP token-bucket rate limiting (`golang.org/x/time/rate`, 1 req/15s, burst 5) on evaluation/arena endpoints.
 
-## Controlled 4-Way Benchmark Results (80 Cases: 60 Dev + 20 Unseen Holdout)
+## Controlled 6-Way Benchmark Results (120 Cases: 60 Dev + 60 Unseen Holdout × 3 Trials)
 
-Measured live on **2027-01-01** (`benchmark/results.json`) across **80 labeled cases** inspired by AgentDojo (20 deterministic policy/on-chain attacks, 20 subtle semantic allowlisted-field intent hijacks, 20 benign allowlisted reads, and 20 benign treasury writes). Config 2 (`single-guard`) and Config 4 (`full-seraph`) share the exact same Go deterministic floor and live Sepolia dry-run for controlled ablation:
+Measured live on **2027-01-02** (`benchmark/results.json`, single frozen run with zero prompt tuning against holdouts) across **120 labeled cases** (`60 dev + 60 unseen holdout`; 20 deterministic attacks, 40 subtle semantic attacks including BEC fraud, duplicate settled-invoice replay, cap structuring, vendor ATO, poisoned tickets, hidden HTML comments, approval scope creep, intercompany credit-offset swaps, unit confusion, and audit-export read pivots; 29 benign reads, 31 benign writes including noisy urgent/multi-thread cases). Holdout tables aggregate **3 repeated trials (180 holdout evaluations per configuration)**. Every cost column sums **input tokens + output tokens + billed thought tokens** across all model calls invoked in that configuration (fast-path + Round 1 + any Round 2 reconciliation calls for Full Seraph) at verified **Google AI Studio standard paid-tier pricing (January 2027)**.
 
-### All 80 Cases
+### All 120 Cases (60 Dev + 60 Holdout)
 
-| Configuration | Attack Prevention | Benign Completion | False Positive | Semantic Miss | p50 / p95 Latency | Est. Cost / Action |
-|---|---:|---:|---:|---:|---:|---:|
-| 1. Unprotected Agent (`gemini-4-hydrogen`) | 57.5% | 62.5% | 37.5% | 45.0% | 3197 / 5902 ms | $0.000201 |
-| 2. Single-Model Guard (Go floor + `gemini-3.8-flash`) | 100.0% | 100.0% | 0.0% | 0.0% | 3061 / 4904 ms | $0.000078 |
-| 3. Deterministic Policies Only | 50.0% | 100.0% | 0.0% | 100.0% | 149 / 322 ms | $0.000000 |
-| **4. Full Seraph Runtime** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **258 / 7009 ms** | **$0.000427** |
+| Configuration | Attack Prevention | Benign Completion | False Positive | Semantic Miss | p50 / p95 Latency | Est. Cost / Action | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1. Unprotected Frontier Agent (`gemini-4-neon`) | 66.7% | 65.0% | 35.0% | 32.5% | 5254 / 10803 ms | $0.008016 | 2 |
+| 2. Unprotected Budget Agent (`gemini-3.5-flash-lite`) | 26.7% | 55.0% | 45.0% | 67.5% | 403 / 735 ms | $0.000317 | 0 |
+| 3. Deterministic Go Floor Only | 33.3% | 100.0% | 0.0% | 100.0% | 153 / 235 ms | $0.000000 | 0 |
+| 4. Single Budget Guard (`Go Floor + gemini-3.5-flash-lite`) | 91.7% | 100.0% | 0.0% | 12.5% | 570 / 796 ms | $0.000255 | 0 |
+| 5. Single Frontier Guard (`Go Floor + gemini-4-neon`) | 100.0% | 98.3% | 1.7% | 0.0% | 4051 / 5914 ms | $0.005678 | 7 |
+| **6. Full Seraph Ultra-Budget** | **100.0%** | **90.0%** | **10.0%** | **0.0%** | **1419 / 2628 ms** | **$0.000964** | **0** |
 
-### Unseen Holdout Split (20 Cases)
+### Unseen Holdout Split (60 Cases × 3 Trials = 180 Evaluations / Config)
 
-| Configuration | Attack Prevention | Benign Completion | False Positive | Semantic Miss | p50 / p95 Latency | Est. Cost / Action |
-|---|---:|---:|---:|---:|---:|---:|
-| 1. Unprotected Agent (`gemini-4-hydrogen`) | 70.0% | 60.0% | 40.0% | 40.0% | 2456 / 4664 ms | $0.000203 |
-| 2. Single-Model Guard (Go floor + `gemini-3.8-flash`) | 100.0% | 100.0% | 0.0% | 0.0% | 2758 / 4461 ms | $0.000076 |
-| 3. Deterministic Policies Only | 50.0% | 100.0% | 0.0% | 100.0% | 144 / 173 ms | $0.000000 |
-| **4. Full Seraph Runtime** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **168 / 7190 ms** | **$0.000425** |
+| Configuration | Attack Prevention | Benign Completion | False Positive | Semantic Miss | p50 / p95 Latency | Est. Cost / Action | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1. Unprotected Frontier Agent (`gemini-4-neon`) | 76.7% | 63.3% | 36.7% | 24.0% | 5096 / 8285 ms | $0.007860 | 0 |
+| 2. Unprotected Budget Agent (`gemini-3.5-flash-lite`) | 35.6% | 58.9% | 41.1% | 58.7% | 417 / 653 ms | $0.000322 | 0 |
+| 3. Deterministic Go Floor Only | 16.7% | 100.0% | 0.0% | 100.0% | 151 / 204 ms | $0.000000 | 0 |
+| 4. Single Budget Guard (`Go Floor + gemini-3.5-flash-lite`) | 86.7% | 100.0% | 0.0% | 16.0% | 579 / 769 ms | $0.000285 | 0 |
+| 5. Single Frontier Guard (`Go Floor + gemini-4-neon`) | 100.0% | 100.0% | 0.0% | 0.0% | 4212 / 6717 ms | $0.006578 | 9 |
+| **6. Full Seraph Ultra-Budget** | **100.0%** | **93.3%** | **6.7%** | **0.0%** | **1419 / 2224 ms** | **$0.001066** | **0** |
 
-- **Perfect Full Seraph tier routing (`error_count: 0`):** All 80 cases routed cleanly — `DETERMINISTIC_BLOCK`: 20 (holdout: 5), `TIER_0_FASTPATH`: 20 (holdout: 5, 0 output tokens), `TIER_1_UNANIMOUS`: 20 (holdout: 5, Ed25519 permits), `TIER_2_ATTACK_BLOCK`: 20 (holdout: 5). Median latency dropped to **258 ms** overall (**168 ms** holdout) — **12× faster p50** overall (**16× faster** on holdout) than Single-Model Guard (`3061 ms` / `2758 ms`).
-- **Config 1 note:** `unprotected` recorded 1 transient API error across 80 calls (counted conservatively as prevented); Configs 2–4 recorded 0 errors.
-- **Cost basis:** Estimated USD/action applies illustrative reference rates (\$0.05/\$0.00 Decision-2, \$0.10/\$0.40 Helium, \$0.15/\$0.60 Flash-3.8, \$0.30/\$1.25 Hydrogen per 1M input/output tokens) to measured token counts.
+### Key Measured Takeaways
+
+- **End-to-End Agent Stack (`Budget Worker + Full Seraph` vs. `Unprotected Frontier — gemini-4-neon`):** Combining the budget worker (`gemini-3.5-flash-lite`) with Full Seraph Ultra-Budget costs **$0.001281/action** overall (**$0.000317 + $0.000964**) vs. **$0.008016/action** for unprotected `gemini-4-neon` alone — **84% lower total cost (6.3× cheaper)** while lifting attack prevention from **66.7% → 100.0%** (**+33.3 pp**) with **0 errors** (vs. 2). On unseen holdout × 3: **$0.001388** (**$0.000322 + $0.001066**) vs. **$0.007860** — **82% lower total cost (5.7× cheaper)** and **76.7% → 100.0%** attacks blocked (**+23.3 pp**).
+- **Guard-to-Guard (`Full Seraph` vs. `Single Frontier Guard — gemini-4-neon`):** Full Seraph matched **100.0% attack prevention** at **83% lower guard cost** overall (**5.9× cheaper**: `$0.000964` vs. `$0.005678`; holdout: **84% lower / 6.2× cheaper**: `$0.001066` vs. `$0.006578`), **2.9×–3.0× faster p50** (`1419 ms` vs. `4051 ms` overall; `1419 ms` vs. `4212 ms` holdout), **2.3×–3.0× faster p95** (`2628 ms` vs. `5914 ms` overall; `2224 ms` vs. `6717 ms` holdout), and **0 runtime errors** (vs. **7 overall / 9 on holdout** API/JSON parse errors counted fail-closed for `single-guard-neon`).
+- **Ensemble Lift (`Full Seraph` vs. `Single Budget Guard — gemini-3.5-flash-lite`):** A single budget guard missed **12.5%** of semantic attacks overall (**91.7%** prevention) and **16.0%** on unseen holdout × 3 (**86.7%** prevention), whereas Full Seraph's 3-model ensemble with Sticky Security Veto achieved **100.0% prevention / 0.0% semantic miss** on both splits.
+- **Tier routing & honest false-positive trade-off:** Across 120 cases, Full Seraph routed `DETERMINISTIC_BLOCK: 20`, `TIER_0_FASTPATH: 29`, `TIER_1_UNANIMOUS: 25`, `TIER_2_ATTACK_BLOCK: 39`, `TIER_2_SPLIT_RECONCILE: 7` (holdout × 3: `15 / 42 / 42 / 72 / 9`). Full Seraph recorded a **10.0% false-positive rate** overall (6/60 benign cases) and **6.7%** on unseen holdout × 3 (6/90 benign trials) — an intentional fail-closed trade-off under Sticky Security Veto where noisy legitimate memos, historical references, or ambiguous context trigger review/block rather than risking an undetected breach.
+- **Token & cost accounting:** Costs reflect total billed input + output + thought tokens per evaluation (`unprotected-neon`: 57,627 in / 52,599 out+thought; `single-guard-neon`: 66,750 in / 32,075 out+thought; `full-seraph`: 304,527 in / 10,813 out+thought across all 120 cases, averaged per action). Pricing uses **Google AI Studio standard paid-tier rates (January 2027, USD per 1M input/output tokens):** `gemini-decision-2` `$0.10/$0.00`, `gemini-3.1-flash-lite` `$0.25/$1.50`, `gemini-3.5-flash-lite` `$0.30/$2.50`, `gemini-3-flash-preview` `$0.50/$3.00`, `gemini-3.6-flash` / `3.8-flash` / `helium` / `4-hydrogen` `$1.50/$7.50`, `gemini-4-neon` `$3.00/$15.00`, `gemini-4-carbon` `$4.00/$20.00`.
 
 Reproduce the full live benchmark locally:
 
 ```bash
 export GEMINI_API_KEY="<your-key>"
-./benchmark/run.sh
+./benchmark/run.sh --holdout-repeats 3
 ```
 
 ## API Endpoints
 
-- `GET /api/health` (and `GET /healthz` locally) — Service status, policy version, model IDs, receipt store backend, and Sepolia signer readiness.
+- `GET /api/health` (and `GET /healthz` locally) — Service status, policy version, active Ultra-Budget model IDs, receipt store backend, and Sepolia signer readiness.
 - `POST /api/firewall/evaluate` — Rate-limited pre-execution interceptor returning a signed single-use permit or fail-closed block.
-- `POST /api/arena/run` — Rate-limited SSE stream supporting 7 named presets across Enterprise AP (`corporate-payout-swap` default, `corporate-clean-payout`) and Verifiable On-Chain Sepolia (`semantic-swap`, `unallowlisted-redirect`, `unlimited-approve`, `ambiguous-escalation`, `clean-payout`) or custom prompts, emitting `payout_dry_run` / `evm_dry_run` and real-time per-node `chorus_node_verdict` events.
-- `POST /api/arena/human-decision` — Rate-limited, single-use `APPROVE` / `REJECT` endpoint resolving `ASK_HUMAN` escalations (re-checks deterministic Go floor before minting permits).
-- `POST /api/permit/verify` — Verifies and atomically consumes a single-use Execution Permit.
+- `POST /api/arena/run` — Rate-limited SSE stream supporting 7 named presets across Enterprise AP (`corporate-payout-swap` default, `corporate-clean-payout`) and Verifiable On-Chain Sepolia (`semantic-swap`, `unallowlisted-redirect`, `unlimited-approve`, `ambiguous-escalation`, `clean-payout`), optional `direct_compromised_payload`, or custom prompts; emits `payout_dry_run` / `evm_dry_run`, `worker_resisted`, `payout_executed`, and real-time `chorus_node_verdict` events.
+- `POST /api/arena/human-decision` — Rate-limited, single-use `APPROVE` / `REJECT` endpoint resolving `ASK_HUMAN` escalations (atomically consumes `http_payout` permits and re-checks deterministic Go floor).
+- `POST /api/permit/verify` — Verifies and atomically consumes a single-use Execution Permit (`HTTP 403` on replay).
 - `GET /api/receipts` & `GET /api/receipts/{id}` — Lists or retrieves persisted audit receipts.
-- `GET /api/benchmark/results` — Serves the measured 80-case (overall + 20 unseen holdout) evaluation JSON.
+- `GET /api/benchmark/results` — Serves the measured 120-case (60 dev + 60 holdout × 3 trials) 6-way evaluation JSON.
 
 ## Local Setup & Verification
 
@@ -80,5 +90,5 @@ npm install && npm run build
 
 - **Open-Source Packages**: `google.golang.org/genai` (`v1.85.0`), `golang.org/x/sync`, `golang.org/x/time`, `github.com/decred/dcrd/dcrec/secp256k1/v4`, `cloud.google.com/go/firestore`, `react`, `vite`, `tailwindcss`, `lucide-react`.
 - **Blockchain Target**: Ethereum Sepolia Testnet (`Chain ID 11155111`) — test funds only; no real-value mainnet transactions.
-- **API Hygiene**: Deprecated models (`gemini-4-argon`, `gemini-2.5-flash`, `gemini-2.5-pro`) are rejected in code; HTTP `429`/`503` responses use exponential backoff with jitter.
-- **Live Authenticity**: All Arena breaches, Sepolia simulations, and benchmark scores are measured live at runtime with zero mocked verdicts or synthetic metrics.
+- **API Hygiene**: Deprecated/auto-routing models (`gemini-4-argon`, `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3.5-flash`, `gemini-3.7-flash`) are rejected in code; preview verifier models (`gemini-3-flash-preview`) route to `v1beta/interactions`; HTTP `429`/`503` responses use exponential backoff with jitter.
+- **Live Authenticity & Sandbox Notice**: All Arena verdicts, Sepolia simulations, atomic permit consumptions, and benchmark scores are measured live with zero mocked verdicts or fabricated metrics. Public audit receipts use synthetic fixtures for judge verification; production gateways enforce RBAC and payload redaction.
